@@ -323,6 +323,7 @@ Copyright (C) 2024–2026 **Sarthak Doshi** ([@SdSarthak](https://github.com/SdS
 <div align="center">
   <sub>Built with care. If AegisAI helps you, give it a star.</sub>
 </div>
+
 ## Troubleshooting
 
 ### npm install fails
