@@ -121,4 +121,12 @@ pdf_export.txt
 rag_ingest.txt
 
 # Models
-backend/app/modules/guard/models/*backend/rag_documents/
+backend/app/modules/guard/models/*
+backend/rag_documents/
+
+# Runtime output written relative to the working directory
+mlruns/
+rag_documents/
+
+# Editor / assistant tooling
+.kiro/
