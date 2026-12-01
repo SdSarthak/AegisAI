@@ -125,13 +125,14 @@ curl -X POST http://localhost:8000/api/v1/rag/query \
   "answer": "Under Article 52(1) of the EU AI Act, providers of AI systems intended to interact with natural persons must ensure those systems disclose that the person is interacting with an AI...",
   "answer_id": "a7f3c291-4b2e-...",
   "sources": [
-    "eu_ai_act.pdf",
-    "eu_ai_act.pdf",
-    "gdpr.pdf"
+    {"filename": "eu_ai_act.pdf", "article": "Article 52"},
+    {"filename": "gdpr.pdf"}
   ]
 }
 ```
  
+Each source is a citation with the `filename` of the ingested document (never its storage path) and, when they can be detected, the `article` and `paragraph` it came from.
+
 Save the `answer_id` — you'll need it to submit feedback.
  
 ### Streaming responses (SSE)
@@ -272,7 +273,10 @@ curl -X POST http://localhost:8000/api/v1/rag/query \
 {
   "answer": "The EU AI Act establishes a tiered penalty regime...",
   "answer_id": "a7f3c291-4b2e-...",
-  "sources": ["eu_ai_act.pdf", "eu_ai_act.pdf"]
+  "sources": [
+    {"filename": "eu_ai_act.pdf", "article": "Article 52"},
+    {"filename": "gdpr.pdf"}
+  ]
 }
 ```
  

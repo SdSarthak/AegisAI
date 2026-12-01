@@ -1,6 +1,6 @@
 name: "Good First Issue"
 description: "Beginner-friendly task — no deep domain knowledge needed"
-labels: ["good first issue", "beginner"]
+labels: ["good first issue"]
 body:
   - type: markdown
     attributes:

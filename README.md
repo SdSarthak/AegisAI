@@ -30,11 +30,11 @@
 - [Viewing RAG MLflow Runs Locally](#viewing-rag-mlflow-runs-locally)
 - [Colab Notebooks](#-colab-notebooks)
 - [Project Structure](#project-structure)
-- [What's New](#whats-new)
+- [Project Status](#project-status)
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
+- [Troubleshooting](#troubleshooting)
 - [License](#license)
-- [Troubleshooting](#npm-install-fails)
 
 ---
 
@@ -106,8 +106,7 @@ source venv/bin/activate
 # venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 cp .env.example .env   # fill in values
-alembic upgrade head   # run database migrations
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload   # creates the database tables on first start
 
 # Frontend (new terminal)
 cd frontend
@@ -246,22 +245,22 @@ AegisAI/
 
 ---
 
-## What's New
+## Project Status
 
-Recent community contributions (May 2026):
+AegisAI took part in **GSSoC 2026** (May–August 2026). Thank you to the 150+ contributors whose pull requests were merged during the program. The program has ended and the backlog has been triaged. The project is open to new contributors again: see [Contributing](#contributing).
 
-- **PDF export** — download any compliance document as PDF (`GET /documents/{id}/pdf`)
-- **Bulk CSV import** — register many AI systems at once (`POST /ai-systems/import`)
-- **AI Systems search + filter** by name, risk level, and compliance status
-- **Per-user rate limiting** on Guard scan endpoint
-- **SVG compliance badges** — embed a live compliance badge in your README
-- **PATCH /users/me** — update user profile
-- **RAG feedback** — thumbs up/down on answers + low-quality chunk surfacing
-- **Guard SDK** — standalone package in `guard-sdk/` (PyPI coming soon)
-- **Global toast notifications** in the frontend (react-hot-toast)
-- **Guard scan CI Action** — automatically scans `.prompts/` files on every PR
-- **75-row regulatory QA dataset** for RAG evaluation
-- **Multi-regulation comparison doc** — EU AI Act vs UK AI Bill vs India DPDP
+Added during the program:
+
+- **Notifications**: in-app notifications with an unread bell, plus outbound webhooks
+- **Audit trails**: Guard scan decisions and RAG queries are logged (prompt and question hashes only, never raw text)
+- **Analytics**: compliance timeline, summary and per-system risk endpoints with dashboard charts
+- **Streaming RAG answers** over Server-Sent Events, with structured article/paragraph citations
+- **Per-user RAG isolation**: separate FAISS index per user, with integrity checks
+- **Google OAuth sign-in**, password change, token invalidation and login/registration rate limiting
+- **Regulation plugins**: YAML rulesets loaded at startup
+- **MCP server** (`mcp/`) and a reusable compliance-check GitHub Action (`action.yml`)
+- **Observability**: structured JSON logs with request IDs, Prometheus `/metrics` and OpenTelemetry hooks
+- Daily compliance snapshot and reassessment-reminder jobs, an onboarding flow, dark mode, PDF export and CSV import/export
 
 ---
 
@@ -280,17 +279,19 @@ Recent community contributions (May 2026):
 - [x] Guard SDK (standalone package)
 - [x] Guard scan GitHub Action
 - [x] 75-row regulatory QA evaluation dataset
-- [ ] Pre-loaded regulatory knowledge base (EU AI Act PDF, GDPR, ISO 42001, NIST AI RMF)
-- [ ] Notification model + bell UI (in progress)
-- [ ] Audit log for all Guard scan decisions (in progress)
-- [ ] Compliance score rollup over time (in progress)
-- [ ] Reassessment reminder scheduler
-- [ ] Onboarding wizard
-- [ ] MCP server (Claude / Copilot integration)
-- [ ] Guard SDK published to PyPI
-- [ ] Multi-regulation support (UK AI Bill, India DPDP)
-- [ ] OAuth2 / SSO support
-- [ ] Stripe billing integration
+- [x] Notifications (model, API, bell UI)
+- [x] Audit log for Guard scan decisions
+- [x] MCP server
+- [x] Google OAuth sign-in
+- [ ] Compliance score rollup over time ([#137](https://github.com/SdSarthak/AegisAI/issues/137): snapshots exist, but scores are never computed)
+- [ ] Reassessment reminders ([#138](https://github.com/SdSarthak/AegisAI/issues/138): job exists, needs de-duplication and expiry dates)
+- [ ] Onboarding wizard reachable from the app ([#112](https://github.com/SdSarthak/AegisAI/issues/112))
+- [ ] Baseline Alembic migration so `alembic upgrade head` can build a fresh database ([#70](https://github.com/SdSarthak/AegisAI/issues/70))
+- [ ] Pre-loaded regulatory knowledge base (EU AI Act, GDPR, ISO 42001, NIST AI RMF)
+- [ ] Regulation plugins driving classification and gap analysis ([#88](https://github.com/SdSarthak/AegisAI/issues/88))
+- [ ] Role-based access control and organisations ([#48](https://github.com/SdSarthak/AegisAI/issues/48), [#85](https://github.com/SdSarthak/AegisAI/issues/85))
+- [ ] Guard SDK published to PyPI and tagged releases
+- [ ] Published fine-tuned Guard weights so CI can enforce the evaluation threshold
 
 > Open items are great contribution opportunities — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -306,6 +307,37 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for the full guide.
 - [`good first issue`](https://github.com/SdSarthak/AegisAI/labels/good%20first%20issue) — beginner-friendly
 - [`help wanted`](https://github.com/SdSarthak/AegisAI/labels/help%20wanted) — intermediate
 - [`high priority`](https://github.com/SdSarthak/AegisAI/labels/high%20priority) — advanced / impactful
+
+Taking part through a contributor program (GSSoC, Hacktoberfest, …)? Read the [Contributor Programs](CONTRIBUTING.md#contributor-programs) rules first: one assigned issue at a time, at most two open PRs.
+
+---
+
+## Troubleshooting
+
+### npm install fails
+Clear the npm cache and reinstall dependencies:
+
+```bash
+npm cache clean --force
+npm install
+```
+
+### Module not found error
+Delete `node_modules` and reinstall dependencies:
+
+```bash
+rm -rf node_modules
+npm install
+```
+
+### Port already in use
+Stop the process using the port (8000 for the API, 5173 for the frontend) or change the port number.
+
+### Environment variables not loading
+Make sure `backend/.env` exists (copy it from `backend/.env.example`) and contains at least `SECRET_KEY` and `LLM_API_KEY`.
+
+### Application fails to start
+Make sure all dependencies are installed and that you are using Python 3.11+ for the backend and Node.js 18+ for the frontend.
 
 ---
 
@@ -324,27 +356,3 @@ Copyright (C) 2024–2026 **Sarthak Doshi** ([@SdSarthak](https://github.com/SdS
 <div align="center">
   <sub>Built with care. If AegisAI helps you, give it a star.</sub>
 </div>
-## Troubleshooting
-
-### npm install fails
-Try clearing the npm cache and reinstalling dependencies:
-
-```bash
-npm cache clean --force
-npm install 
-```
-### Module not found error
-Delete the node_modules folder and reinstall dependencies:
-
-```bash
-rm -rf node_modules
-npm install
-```
-### Port already in use
-Stop the process using the current port or change the port number.
-
-### Environment variables not loading
-Ensure the .env file exists and contains all required variables.
-
-### Application fails to start
-Make sure all dependencies are installed and the correct Node.js version is being used.

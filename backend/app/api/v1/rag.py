@@ -37,6 +37,7 @@ from app.models.rag_feedback import RAGFeedback
 from app.models.rag_query import RagQuery
 from app.models.user import SubscriptionTier, User
 from app.modules.llm.llm_client import LLMClient
+from app.modules.rag.citations import build_source_citation
 from app.modules.rag.document_loader import load_documents_from_paths
 from app.modules.rag.streaming import stream_rag_answer
 from app.modules.rag.vector_store import create_vector_store, load_vector_store
@@ -436,9 +437,15 @@ def ingest_documents(
         db.flush()
 
         try:
-            all_documents = db.query(RAGDocument).order_by(RAGDocument.id.asc()).all()
+            # Rebuild only from this user's documents: indexes are per user.
+            user_documents = (
+                db.query(RAGDocument)
+                .filter(RAGDocument.uploaded_by_id == current_user.id)
+                .order_by(RAGDocument.id.asc())
+                .all()
+            )
             index_size_bytes = _rebuild_index_from_documents(
-                all_documents, user_id=current_user.id
+                user_documents, user_id=current_user.id
             )
         except Exception as exc:
             db.rollback()
@@ -499,7 +506,12 @@ def delete_rag_document(
     db.delete(document)
     db.flush()
 
-    remaining_documents = db.query(RAGDocument).order_by(RAGDocument.id.asc()).all()
+    remaining_documents = (
+        db.query(RAGDocument)
+        .filter(RAGDocument.uploaded_by_id == current_user.id)
+        .order_by(RAGDocument.id.asc())
+        .all()
+    )
     try:
         index_size_bytes = _rebuild_index_from_documents(
             remaining_documents, user_id=current_user.id
@@ -616,11 +628,13 @@ def query_knowledge_base(
         latency_ms = (time.monotonic() - t_start) * 1000
 
         source_docs = result.get("source_documents", [])
-        from app.modules.rag.retrieval_chain import _build_source_citation
         sources = result.get("cached_sources") or [
-            _build_source_citation(doc) for doc in source_docs
+            build_source_citation(doc) for doc in source_docs
         ]
-        source_labels = [str(source.get("source", "")) for source in sources]
+        source_labels = [
+            str(source.get("source") or source.get("filename") or "")
+            for source in sources
+        ]
         answer = str(result.get("result", ""))
         chunks_total = int(result.get("chunks_total", len(source_docs)))
         chunks_dropped = int(result.get("chunks_dropped", 0))
@@ -797,7 +811,38 @@ async def query_knowledge_base_stream(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Stream a regulatory answer as Server-Sent Events."""
-    del request
+    # Mirror /query: refuse before streaming starts so the client gets a
+    # normal HTTP error, and record the decision in the RAG audit log.
+    if guarded_question.guard_decision == "ERROR":
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_GUARD_ERROR",
+            decision="ERROR",
+            request=request,
+            reasoning=guarded_question.reasoning,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The query safety scanner is unavailable. Please try again later.",
+        )
+
+    if guarded_question.guard_decision == "BLOCK":
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_QUERY_BLOCKED",
+            decision="BLOCK",
+            request=request,
+            reasoning=guarded_question.reasoning,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your query contains patterns that cannot be processed.",
+        )
+
     try:
         vector_store = load_vector_store(user_id=current_user.id)
     except FileNotFoundError as exc:
@@ -880,10 +925,7 @@ def get_low_quality_chunks(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Aggregate feedback by source chunk and return low-quality candidates."""
-    try:
-        if current_user.subscription_tier != SubscriptionTier.SCALE:
-            raise HTTPException(status_code=403, detail="Admin access required")
-    except Exception:
+    if current_user.subscription_tier != SubscriptionTier.SCALE:
         raise HTTPException(status_code=403, detail="Admin access required")
 
     counts: dict[str, dict[str, int]] = {}

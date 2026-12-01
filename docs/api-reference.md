@@ -487,7 +487,10 @@ Ask a regulatory question and receive a grounded answer.
 {
   "answer": "Yes. CV-screening tools fall under Annex III point 4(a) as high-risk AI systems...",
   "answer_id": "a7f3c291-4b2e-...",
-  "sources": ["eu_ai_act.pdf", "eu_ai_act.pdf"]
+  "sources": [
+    {"filename": "eu_ai_act.pdf", "article": "Article 52"},
+    {"filename": "gdpr.pdf"}
+  ]
 }
 ```
 
@@ -604,8 +607,6 @@ Badge colour by risk level:
 ---
 
 ## Notifications
-
-> **Status:** Model and Alembic migration in progress (PR #175). Endpoint scaffold present — responses will be empty until the migration is applied.
 
 ### GET /notifications
 

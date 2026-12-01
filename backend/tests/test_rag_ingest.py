@@ -26,7 +26,8 @@ def _make_pdf_upload(filename: str = "test.pdf", content: bytes = b"%PDF-1.4 fak
 def _mock_current_user():
     """Return a minimal fake User object accepted by get_current_user."""
     user = MagicMock()
-    user.id = "test-user-id"
+    # Integer id like a real User row; ingest only records int owner ids.
+    user.id = 4242
     user.email = "test@example.com"
     return user
 
@@ -338,6 +339,34 @@ class TestRagDocuments:
         chunk.metadata = {}
         return chunk
 
+    def test_index_rebuild_uses_only_the_callers_documents(self, client):
+        """Another user's uploads must never be indexed into the caller's FAISS index."""
+        other_user = MagicMock()
+        other_user.id = 777
+        other_user.email = "other@example.com"
+
+        with patch(PATCH_LOAD_DOCS, return_value=[self._chunk()]),              patch("app.api.v1.rag._rebuild_index_from_documents", return_value=0) as rebuild:
+            try:
+                app.dependency_overrides[get_current_user] = lambda: other_user
+                response = client.post(
+                    "/api/v1/rag/ingest",
+                    files=[("files", _make_pdf_upload("other-tenant.pdf"))],
+                )
+                assert response.status_code == 200, response.text
+
+                app.dependency_overrides[get_current_user] = _mock_current_user
+                response = client.post(
+                    "/api/v1/rag/ingest",
+                    files=[("files", _make_pdf_upload("mine.pdf"))],
+                )
+                assert response.status_code == 200, response.text
+            finally:
+                app.dependency_overrides.pop(get_current_user, None)
+
+        rebuilt_docs = rebuild.call_args.args[0]
+        assert [doc.original_filename for doc in rebuilt_docs] == ["mine.pdf"]
+        assert rebuild.call_args.kwargs["user_id"] == 4242
+
     @patch(PATCH_CREATE_VS)
     @patch(PATCH_LOAD_DOCS)
     def test_list_documents_returns_metadata(self, mock_load, mock_create, client, mock_rag_user):
@@ -395,7 +424,7 @@ class TestRagDocuments:
         assert not os.path.exists(deleted_path)
         mock_create.assert_called_once_with(
             [remaining_chunk],
-            user_id="test-user-id",
+            user_id=4242,
         )
 
     def test_delete_missing_document_returns_404(self, client, mock_rag_user):
