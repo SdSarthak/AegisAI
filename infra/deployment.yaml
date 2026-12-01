@@ -14,15 +14,48 @@ spec:
       labels:
         app: aegisai-backend
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: aegisai-backend
       # 1. Production Native Python InitContainer to pre-cache exact model assets
       initContainers:
       - name: model-download
         image: python:3.11-slim
+        env:
+        - name: HOME
+          value: /tmp
+        - name: PYTHONUSERBASE
+          value: /tmp/pyuser
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests:
+            cpu: "250m"
+            memory: "1Gi"
+          limits:
+            cpu: "1000m"
+            memory: "3Gi"
         command:
         - sh
         - "-c"
         - |
-          pip install --no-cache-dir transformers torch sentencepiece
+          pip install --user --no-cache-dir transformers torch sentencepiece
           python - <<'PY'
           import os
           from transformers import AutoModel, AutoTokenizer
@@ -41,10 +74,24 @@ spec:
         volumeMounts:
         - name: model-storage
           mountPath: /app/models
+        - name: tmp
+          mountPath: /tmp
 
       containers:
       - name: aegisai-backend
-        image: aegisai-backend:latest
+        image: aegisai-backend:0.1.0
+        env:
+        - name: HOME
+          value: /tmp
+        - name: HF_HOME
+          value: /app/models
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
         ports:
         - containerPort: 8000
         envFrom:
@@ -64,7 +111,7 @@ spec:
             path: /health
             port: 8000
           failureThreshold: 30
-          periodSeconds: 10    
+          periodSeconds: 10
         readinessProbe:
           httpGet:
             path: /health
@@ -87,8 +134,20 @@ spec:
           mountPath: /app/faiss_index
         - name: model-storage
           mountPath: /app/models
+        - name: tmp
+          mountPath: /tmp
+        - name: rag-documents
+          mountPath: /app/rag_documents
+        - name: mlruns
+          mountPath: /app/mlruns
 
       volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: rag-documents
+        emptyDir: {}
+      - name: mlruns
+        emptyDir: {}
       - name: faiss-storage
         persistentVolumeClaim:
           claimName: faiss-pvc
