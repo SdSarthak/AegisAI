@@ -35,7 +35,7 @@ from pythonjsonlogger import jsonlogger
 from app.core.context import request_id_ctx, user_id_ctx
 
 SERVICE_NAME = "aegis-backend"
-SERVICE_VERSION = "0.1.0"
+SERVICE_VERSION = "0.2.0"
 
 # Loggers whose noisy default handlers we replace so their output is JSON too.
 _THIRD_PARTY_LOGGERS = (

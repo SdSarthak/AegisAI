@@ -116,7 +116,7 @@ app = FastAPI(
         "Helps organisations comply with the EU AI Act, guard LLM systems "
         "against prompt injection, and query regulatory knowledge via RAG."
     ),
-    version="0.1.0",
+    version="0.2.0",
     docs_url="/docs",
     redoc_url="/redoc",
     license_info={
