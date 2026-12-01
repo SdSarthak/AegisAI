@@ -15,6 +15,7 @@ To view the MLflow UI locally:
   3. Open: http://localhost:5001
 """
 
+import hashlib
 import logging
 
 import mlflow
@@ -49,8 +50,11 @@ def log_query(
 
     try:
         with mlflow.start_run(run_name="rag_query"):
-            # Parameters
-            mlflow.log_param("question", question[:500])  # truncate to stay within MLflow limits
+            # Hashes and lengths only, never the raw question or answer
+            # (consistent with how RAG queries are stored elsewhere).
+            mlflow.log_param("question_hash", hashlib.sha256(question.encode("utf-8")).hexdigest())
+            mlflow.log_param("question_length", len(question))
+            mlflow.log_param("answer_hash", hashlib.sha256(answer.encode("utf-8")).hexdigest())
 
             # Metrics
             mlflow.log_metric("answer_length", len(answer))
@@ -64,8 +68,6 @@ def log_query(
                 "cache_semantic_hit", 1.0 if cache_type == "semantic" else 0.0
             )
 
-            # Artifact
-            mlflow.log_text(answer, "answer.txt")
     except Exception as exc:
         # MLflow tracking is non-critical — log and continue
         logger.warning("MLflow logging failed: %s", exc)
