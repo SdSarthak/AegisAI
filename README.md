@@ -46,7 +46,7 @@ https://aegis-ai-sigma-seven.vercel.app
 
 ## What is AegisAI?
 
-Every company shipping AI in Europe now faces legal obligations under the **EU AI Act** (in force April 2026). Most compliance tools cost thousands per month and are closed-source.
+The **EU AI Act** entered into force in August 2024 and applies in stages: prohibited practices since February 2025, general-purpose AI rules since August 2025, transparency obligations since August 2026, and high-risk requirements from December 2027 (August 2028 for AI built into regulated products). Most compliance tools cost thousands per month and are closed-source.
 
 **AegisAI is the open-source alternative** — a full-stack platform that combines three things into one:
 
@@ -81,10 +81,13 @@ git clone https://github.com/SdSarthak/AegisAI.git
 cd AegisAI
 
 cp backend/.env.example backend/.env
-# Edit backend/.env — set SECRET_KEY and LLM_API_KEY at minimum
+# Edit backend/.env — set SECRET_KEY (openssl rand -hex 32) and your LLM provider
+# (LLM_API_KEY / LLM_BASE_URL / LLM_MODEL), or use Ollama as in Option 3
 
 docker compose up -d
 ```
+
+Compose runs PostgreSQL with `postgres`/`postgres` by default and wires the backend to it, so you don't need to change `DATABASE_URL`. To use other credentials, set `POSTGRES_USER` and `POSTGRES_PASSWORD` in your shell or in a `.env` file next to `docker-compose.yml`.
 
 | Service | URL |
 |---|---|
@@ -118,18 +121,25 @@ For hosted frontend deployments, set `VITE_API_BASE_URL` to the backend API orig
 
 ### Option 3 — Ollama (free, no API key)
 
+Run Ollama in a container next to the stack (no changes to `backend/.env` needed for the LLM):
+
 ```bash
-ollama pull llama3.2   # or mistral, phi3
+docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama pull llama3.2
 ```
 
-Set in `backend/.env`:
+Or use an Ollama you already run on your machine (`ollama pull llama3.2`) and set in `backend/.env`:
+
 ```env
 LLM_API_KEY=ollama
-LLM_BASE_URL=http://localhost:11434/v1
 LLM_MODEL=llama3.2
+# Docker setup (Option 1): the backend reaches your machine via host.docker.internal
+LLM_BASE_URL=http://host.docker.internal:11434/v1
+# Manual setup (Option 2): use localhost instead
+# LLM_BASE_URL=http://localhost:11434/v1
 ```
 
-Then `docker compose up -d`. See [Getting Started](https://github.com/SdSarthak/AegisAI/blob/main/docs/getting-started.md) for all provider options.
+See [Getting Started](https://github.com/SdSarthak/AegisAI/blob/main/docs/getting-started.md) for all provider options.
 
 ---
 
@@ -337,7 +347,7 @@ Stop the process using the port (8000 for the API, 5173 for the frontend) or cha
 Make sure `backend/.env` exists (copy it from `backend/.env.example`) and contains at least `SECRET_KEY` and `LLM_API_KEY`.
 
 ### Application fails to start
-Make sure all dependencies are installed and that you are using Python 3.11+ for the backend and Node.js 18+ for the frontend.
+Make sure all dependencies are installed and that you are using Python 3.11+ for the backend and Node.js 20+ for the frontend.
 
 ---
 

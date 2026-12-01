@@ -29,7 +29,14 @@ you are using Ollama locally.
 **Cause:** `LLM_API_KEY` is not set to the special Ollama value.
 
 **Fix:** In `backend/.env`, set:
-LLM_API_KEY=ollama LLM_BASE_URL=http://localhost:11434/v1LLM_MODEL=llama3.2
+
+```env
+LLM_API_KEY=ollama
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_MODEL=llama3.2
+```
+
+If the backend runs in Docker, use `http://host.docker.internal:11434/v1` instead of `localhost`, or start the bundled Ollama container with `docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d`.
 
 Make sure Ollama is running and the model is pulled:
 ```bash

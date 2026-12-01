@@ -21,10 +21,13 @@ class TestVectorStore:
         
         assert "FAISS index not found" in str(excinfo.value)
 
+    @patch("app.modules.rag.vector_store._verify_index_integrity", return_value=True)
     @patch("os.path.exists")
     @patch("app.modules.rag.vector_store.get_embeddings")
     @patch("langchain_community.vectorstores.FAISS.load_local")
-    def test_load_vector_store_success(self, mock_load_local, mock_get_embeddings, mock_exists):
+    def test_load_vector_store_success(
+        self, mock_load_local, mock_get_embeddings, mock_exists, mock_verify
+    ):
         """2. load_vector_store() should return the index when it exists."""
         # Setup: Simulate that the index path DOES exist
         mock_exists.return_value = True

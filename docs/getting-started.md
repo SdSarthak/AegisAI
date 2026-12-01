@@ -158,6 +158,8 @@ LLM_BASE_URL=http://localhost:11434/v1
 LLM_MODEL=llama3.2
 ```
 
+When the backend runs in Docker, `localhost` is the container itself: use `http://host.docker.internal:11434/v1` to reach Ollama on your machine, or the bundled Ollama container described in [Ollama Setup](#ollama-setup-free-no-api-key-required).
+
 ### 4. Start everything
 
 ```bash
@@ -421,21 +423,19 @@ If you don't have an OpenAI API key, you can run AegisAI locally using Ollama.
 
 ### Steps
 
-1. Start the stack with Ollama override:
+1. Start the stack with the Ollama compose file:
 ```bash
-   docker-compose -f docker-compose.yml -f docker-compose.override.yml up
+   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
 ```
 
 2. Pull the model (first time only):
 ```bash
-   docker exec aegisai-ollama ollama pull llama3.2
+   docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama pull llama3.2
 ```
 
-3. The backend will automatically connect to Ollama at:
+3. The backend connects to Ollama at `http://ollama:11434/v1` and uses `llama3.2` (both set by `docker-compose.ollama.yml`).
 
-Training takes ~30 minutes on CPU, ~5 minutes on GPU. The fine-tuned model is saved to `backend/app/modules/guard/models/intent_classifier/` and picked up automatically on the next backend restart.
-
-
+---
 
 
 ## Seed Demo Data

@@ -1,0 +1,24 @@
+# Optional: run Ollama in a container and point the backend at it.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.ollama.yml exec ollama ollama pull llama3.2
+#
+# Without this file, the backend uses whatever LLM provider backend/.env sets.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+
+  backend:
+    environment:
+      - LLM_BASE_URL=http://ollama:11434/v1
+      - LLM_API_KEY=ollama
+      - LLM_MODEL=llama3.2
+    depends_on:
+      ollama:
+        condition: service_started
+
+volumes:
+  ollama_data:

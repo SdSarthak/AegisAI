@@ -9,6 +9,7 @@ Addresses: Import-time provider failures, broken mocks, and partial index writes
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import os
 import shutil
@@ -54,47 +55,72 @@ def _get_index_path(user_id: int | None = None) -> str:
     return settings.FAISS_INDEX_PATH
 
 
-def _compute_index_hash(index_dir: str) -> str:
-    """Compute SHA256 hex digest of the FAISS index file."""
-    index_file = Path(index_dir) / "index.faiss"
-    if not index_file.exists():
-        return ""
-    sha256 = hashlib.sha256()
-    with open(index_file, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            sha256.update(chunk)
-    return sha256.hexdigest()
+# Loading a LangChain FAISS index unpickles index.pkl, so both files must be
+# authenticated before they are read. The signature is an HMAC keyed by a
+# server-side secret: someone who can write to the index directory cannot
+# produce a valid signature for files they modified.
+_SIGNATURE_FILE = "index.sig"
+_LEGACY_HASH_FILE = "index.sha256"
+_SIGNED_FILES = ("index.faiss", "index.pkl")
+
+
+def _signing_key() -> bytes:
+    """Derive the index signing key from configuration."""
+    secret = settings.FAISS_INDEX_SIGNING_KEY or settings.SECRET_KEY
+    return hmac.new(
+        secret.encode("utf-8"), b"aegisai:faiss-index-signature:v1", hashlib.sha256
+    ).digest()
+
+
+def _compute_index_signature(index_dir: str) -> str:
+    """Return the HMAC-SHA256 signature over index.faiss and index.pkl ('' if either is missing)."""
+    mac = hmac.new(_signing_key(), digestmod=hashlib.sha256)
+    for name in _SIGNED_FILES:
+        path = Path(index_dir) / name
+        if not path.is_file():
+            return ""
+        file_hash = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                file_hash.update(chunk)
+        mac.update(name.encode("utf-8") + b"\0" + file_hash.digest())
+    return mac.hexdigest()
 
 
 def _write_integrity_hash(index_dir: str) -> None:
-    """Compute and write SHA256 hash file for the FAISS index."""
-    digest = _compute_index_hash(index_dir)
-    if digest:
-        Path(index_dir, "index.sha256").write_text(digest)
+    """Sign the FAISS index files in ``index_dir`` (replaces any legacy hash file)."""
+    signature = _compute_index_signature(index_dir)
+    if not signature:
+        logger.warning("Cannot sign FAISS index at %s: index files are missing.", index_dir)
+        return
+    Path(index_dir, _SIGNATURE_FILE).write_text(signature)
+    Path(index_dir, _LEGACY_HASH_FILE).unlink(missing_ok=True)
 
 
 def _verify_index_integrity(index_dir: str) -> bool:
-    """Verify FAISS index integrity against stored SHA256 hash.
+    """Return True only if the index files carry a valid signature.
 
-    Returns True if the hash matches or no hash file exists (legacy index).
-    Logs a warning if the hash file is missing or the check fails.
+    Unsigned indexes (including ones written before signatures existed) are
+    rejected: their pickle could have been replaced. Re-ingest the documents,
+    or sign trusted files with ``python -m scripts.sign_faiss_indexes``.
     """
-    hash_file = Path(index_dir, "index.sha256")
-    if not hash_file.exists():
-        logger.warning(
-            "FAISS index at %s has no integrity hash (index.sha256 missing). "
-            "The index will be loaded but tampering cannot be detected. "
-            "Re-save the index to enable integrity verification.",
-            index_dir,
-        )
-        return True
-
-    expected = hash_file.read_text().strip()
-    actual = _compute_index_hash(index_dir)
-    if actual != expected:
+    signature_file = Path(index_dir, _SIGNATURE_FILE)
+    if not signature_file.is_file():
         logger.error(
-            "FAISS index integrity check FAILED at %s. "
-            "The index may have been tampered with.",
+            "FAISS index at %s is not signed (%s missing) and will not be loaded. "
+            "Re-ingest the documents, or if you trust these files run "
+            "`python -m scripts.sign_faiss_indexes`.",
+            index_dir,
+            _SIGNATURE_FILE,
+        )
+        return False
+
+    expected = signature_file.read_text().strip()
+    actual = _compute_index_signature(index_dir)
+    if not actual or not hmac.compare_digest(actual, expected):
+        logger.error(
+            "FAISS index signature check FAILED at %s. The files were modified "
+            "or the signing key changed; the index will not be loaded.",
             index_dir,
         )
         return False
@@ -184,9 +210,8 @@ def load_vector_store(user_id: int | None = None) -> Any:
 
     if not _verify_index_integrity(index_path):
         raise RuntimeError(
-            f"FAISS index integrity check failed at '{index_path}'. "
-            "The index file may have been tampered with. "
-            "Restore the index from a trusted backup or reingest documents."
+            "The FAISS index failed its signature check and was not loaded. "
+            "Re-ingest the documents to rebuild it."
         )
 
     embeddings = get_embeddings()
@@ -212,6 +237,10 @@ def validate_embedding_consistency(user_id: int | None = None) -> None:
     if not os.path.exists(index_path):
         return
 
+    if not _verify_index_integrity(index_path):
+        logger.warning("Skipping embedding consistency check for unverified index at %s", index_path)
+        return
+
     try:
         faiss_cls = _get_faiss_class()
         embeddings = get_embeddings()
@@ -235,15 +264,21 @@ def validate_embedding_consistency(user_id: int | None = None) -> None:
         logger.warning("Could not validate embedding consistency: %s", exc)
 
 
+def find_index_dirs() -> list[Path]:
+    """Return every on-disk FAISS index directory (global and per-user)."""
+    candidates = [Path(settings.FAISS_INDEX_PATH)]
+    base = Path(settings.FAISS_INDEX_BASE_PATH)
+    if base.is_dir():
+        candidates.extend(sorted(p for p in base.glob("user_*") if p.is_dir()))
+    return [p for p in candidates if (p / "index.faiss").is_file()]
+
+
 def validate_vector_store_security() -> None:
-    """Log a warning if existing FAISS indexes lack integrity verification."""
-    for candidate in (settings.FAISS_INDEX_PATH, settings.FAISS_INDEX_BASE_PATH):
-        index_path = Path(candidate)
-        if index_path.exists() and index_path.is_dir():
-            hash_file = index_path / "index.sha256"
-            if not hash_file.exists():
-                logger.warning(
-                    "FAISS index at %s has no integrity verification. "
-                    "Re-save the index to enable tamper detection.",
-                    index_path,
-                )
+    """Log an error for every FAISS index that is unsigned and therefore won't load."""
+    for index_path in find_index_dirs():
+        if not (index_path / _SIGNATURE_FILE).is_file():
+            logger.error(
+                "FAISS index at %s is not signed and will not be loaded. Re-ingest its "
+                "documents, or if you trust the files run `python -m scripts.sign_faiss_indexes`.",
+                index_path,
+            )

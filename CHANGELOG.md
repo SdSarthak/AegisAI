@@ -30,6 +30,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   - Only allows http and https schemes
   - Validation applied both at webhook creation time (Pydantic schema) and delivery time (background task)
 
+### Security
+- **Webhook DNS rebinding (#1530)**: webhook hosts are resolved at delivery time and rejected if any address is not public, and the request is pinned to the checked address (original Host header and TLS hostname kept). Redirects are not followed.
+- **FAISS index signing (#1490)**: indexes are signed with an HMAC over `index.faiss` and `index.pkl` (key: `FAISS_INDEX_SIGNING_KEY`, falling back to `SECRET_KEY`). Unsigned or modified indexes are refused before anything is unpickled.
+  - **Upgrade note:** existing indexes are unsigned and will no longer load. Re-ingest the documents, or if you trust the files run `python -m scripts.sign_faiss_indexes --yes` from `backend/`.
+- **CSRF and bearer auth (#1062)**: bearer-authenticated requests skip the double-submit CSRF check, which had been rejecting every write from the UI, SDK and GitHub Action.
+- **Per-user RAG indexes (#223)**: rebuilding a user's index after ingest or delete only uses that user's documents.
+
+### Changed
+- Docker Compose no longer forces Ollama: the LLM provider comes from `backend/.env`; containerised Ollama is opt-in via `docker-compose.ollama.yml`. The database URL is derived from `POSTGRES_USER`/`POSTGRES_PASSWORD` (default `postgres`/`postgres`).
+
 ---
 
 ## [Unreleased]

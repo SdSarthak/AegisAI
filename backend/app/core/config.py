@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     FAISS_INDEX_PATH: str = "faiss_index"
     RAG_DOCUMENT_STORAGE_PATH: str = "rag_documents"
     FAISS_INDEX_BASE_PATH: str = "faiss_data"
+    # Key for signing FAISS index files; falls back to SECRET_KEY. Set it
+    # separately if you rotate SECRET_KEY, or existing indexes stop loading.
+    FAISS_INDEX_SIGNING_KEY: str = ""
     MLFLOW_TRACKING_URI: str = ""
     EMBEDDING_PROVIDER: str = "ollama"
     EMBEDDINGS_MODEL: str = "nomic-embed-text"
