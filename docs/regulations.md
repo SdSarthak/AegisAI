@@ -12,7 +12,7 @@ deployment:
 
 | Framework | Jurisdiction | Status (as of May 2026) | Approach |
 |---|---|---|---|
-| EU AI Act | European Union | In force; phased rollout 2025–2027 | Risk-based, prescriptive |
+| EU AI Act | European Union | In force since Aug 2024; obligations phased in 2025–2028 | Risk-based, prescriptive |
 | UK AI (Regulation) Bill | United Kingdom | Private Member's Bill; not yet law | Principles-based (draft) |
 | India DPDP Act 2023 | India | Notified Nov 2025; substantive provisions from May 2027 | Consent/data-centric |
 
@@ -27,11 +27,13 @@ in phases:
 
 - **February 2, 2025** — Prohibited practices enforceable (social scoring, untargeted facial-recognition scraping, emotion inference in hiring/education).
 - **August 2, 2025** — GPAI (General-Purpose AI) obligations apply; AI Office becomes operational.
-- **August 2, 2026** — High risk AI obligations (Annex III), transparency rules (Article 50), and enforcement begin.
-- **August 2, 2027** — Rules for high-risk AI embedded in regulated products (Annex I) take effect.
+- **August 2, 2026** — The Act becomes generally applicable: transparency rules (Article 50), penalties and national enforcement.
+- **December 2, 2027** — High-risk AI obligations for Annex III systems (originally August 2, 2026).
+- **August 2, 2028** — Rules for high-risk AI embedded in regulated products under Annex I (originally August 2, 2027).
 
-> **Note:** The European Commission's Digital Omnibus proposal (late 2025) may delay some
-> high risk obligations to December 2027 if adopted. Monitor status closely.
+> **Note:** The two high-risk deadlines were postponed by the Digital Omnibus amendment adopted
+> in mid-2026. The prohibited practices, the general-purpose AI obligations and the Article 50
+> transparency rules were not postponed. Check the Official Journal for the authoritative text.
 
 ### Risk Classification (Four Tiers)
 

@@ -87,7 +87,7 @@ Typical work:
 
 ### Prerequisites
 - Python 3.11+
-- Node.js 18+
+- Node.js 20+
 - Docker & Docker Compose
 - PostgreSQL 15 (or just use Docker)
 
