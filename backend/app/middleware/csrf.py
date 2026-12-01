@@ -6,8 +6,11 @@ Implements the double-submit cookie pattern for state-changing HTTP methods:
   - The same token must be echoed back in the X-CSRF-Token request header.
   - Mismatch or absence of the header on POST/PUT/PATCH/DELETE triggers 403.
 
-This approach works with both cookie-based and Bearer-token auth because the
-token is validated independently of the session mechanism.
+CSRF only threatens requests that rely on credentials the browser attaches
+automatically (cookies). Requests that carry an ``Authorization: Bearer`` header
+are skipped: browsers never add that header to a cross-site request on their
+own, so it cannot be forged, and the API, frontend, Guard SDK and GitHub Action
+all authenticate this way.
 
 Copyright (C) 2024 Sarthak Doshi (github.com/SdSarthak)
 SPDX-License-Identifier: AGPL-3.0-only
@@ -88,6 +91,12 @@ class CSRFMiddleware(BaseHTTPMiddleware):
         ):
             return await call_next(request)
 
+        # Bearer-authenticated requests carry no ambient credentials, so they
+        # cannot be forged cross-site; authentication itself is enforced by the
+        # endpoint dependencies.
+        if _has_bearer_token(request):
+            return await call_next(request)
+
         # Retrieve the token from the cookie.
         cookie_token = request.cookies.get(_CSRF_COOKIE_NAME, "")
         # Retrieve the token from the request header (case-insensitive).
@@ -104,6 +113,12 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             )
 
         return await call_next(request)
+
+
+def _has_bearer_token(request: Request) -> bool:
+    """Return True when the request has a non-empty ``Authorization: Bearer`` token."""
+    scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and bool(credentials.strip())
 
 
 def _get_header_token(request: Request) -> str:

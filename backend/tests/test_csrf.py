@@ -58,8 +58,11 @@ class TestCSRFTokenEndpoint:
 class TestCSRFMiddleware:
     """
     Test CSRF protection on POST /api/v1/ai-systems (no password verification).
-    auth_headers provides a real token for a freshly-registered user whose password
-    we know (TestPass123!).
+
+    CSRF applies to requests without an ``Authorization: Bearer`` header (i.e.
+    requests that would rely on cookies). Bearer-authenticated requests cannot
+    be forged cross-site and skip the check; auth_headers provides a real token
+    for a freshly-registered user.
 
     Tests that check CSRF REJECTION use unwrapped_client so the auto-injection
     from the wrapped client does not interfere with the test's explicit token.
@@ -67,8 +70,8 @@ class TestCSRFMiddleware:
     automatically.
     """
 
-    def test_statechanging_without_token_returns_403(self, unwrapped_client, auth_headers):
-        """POST with wrong X-CSRF-Token value is rejected with 403.
+    def test_statechanging_without_token_returns_403(self, unwrapped_client):
+        """Cookie-style POST with a wrong X-CSRF-Token value is rejected with 403.
 
         We intentionally send a non-matching token so compare_digest fails.
         Uses unwrapped_client to prevent auto-injection of a valid CSRF token.
@@ -76,7 +79,7 @@ class TestCSRFMiddleware:
         resp = unwrapped_client.post(
             "/api/v1/ai-systems",
             json={},
-            headers={**auth_headers, "X-CSRF-Token": "wrong_token_value"},
+            headers={"X-CSRF-Token": "wrong_token_value"},
         )
         assert resp.status_code == 403, f"Expected 403, got {resp.status_code}: {resp.text}"
         assert "CSRF" in resp.text or "csrf" in resp.text.lower()
@@ -94,14 +97,30 @@ class TestCSRFMiddleware:
         # 422 = CSRF passed, validation error. 403 = CSRF still blocking.
         assert resp.status_code != 403, f"CSRF blocked: {resp.text}"
 
-    def test_statechanging_with_wrong_token_returns_403(self, unwrapped_client, auth_headers):
-        """POST with a mismatched token is rejected with 403."""
+    def test_statechanging_with_wrong_token_returns_403(self, unwrapped_client):
+        """Cookie-style POST with a mismatched token is rejected with 403."""
         resp = unwrapped_client.post(
             "/api/v1/ai-systems",
             json={},
-            headers={**auth_headers, "X-CSRF-Token": "a" * 64},
+            headers={"X-CSRF-Token": "a" * 64},
         )
         assert resp.status_code == 403
+
+    def test_bearer_authenticated_request_skips_csrf(self, unwrapped_client, auth_headers):
+        """Bearer-token requests (frontend, SDK, CI action) need no CSRF token."""
+        resp = unwrapped_client.post("/api/v1/ai-systems", json={}, headers=auth_headers)
+        assert "CSRF validation failed" not in resp.text, resp.text
+        assert resp.status_code != 403, f"CSRF blocked a bearer request: {resp.text}"
+
+    def test_empty_bearer_header_still_requires_csrf(self, unwrapped_client):
+        """An Authorization header without a token does not bypass CSRF."""
+        resp = unwrapped_client.post(
+            "/api/v1/ai-systems",
+            json={},
+            headers={"Authorization": "Bearer "},
+        )
+        assert resp.status_code == 403
+        assert "CSRF validation failed" in resp.text
 
     def test_safe_methods_do_not_require_csrf(self, client, auth_headers):
         """GET endpoints are exempt from CSRF."""
@@ -120,22 +139,22 @@ class TestCSRFMiddleware:
         resp = client.post("/api/v1/auth/csrf-token")
         assert resp.status_code != 403, resp.text
 
-    def test_put_and_patch_also_require_csrf(self, unwrapped_client, auth_headers):
+    def test_put_and_patch_also_require_csrf(self, unwrapped_client):
         """PUT and PATCH methods are also protected."""
         for method in ("put", "patch"):
             fn = getattr(unwrapped_client, method)
             resp = fn(
                 "/api/v1/ai-systems",
                 json={},
-                headers={**auth_headers, "X-CSRF-Token": "wrong"},
+                headers={"X-CSRF-Token": "wrong"},
             )
             assert resp.status_code == 403, f"{method.upper()} got {resp.status_code}: {resp.text}"
 
-    def test_delete_also_requires_csrf(self, unwrapped_client, auth_headers):
+    def test_delete_also_requires_csrf(self, unwrapped_client):
         """DELETE method is also protected."""
         resp = unwrapped_client.delete(
             "/api/v1/ai-systems",
-            headers={**auth_headers, "X-CSRF-Token": "wrong"},
+            headers={"X-CSRF-Token": "wrong"},
         )
         assert resp.status_code == 403, f"DELETE got {resp.status_code}: {resp.text}"
 
