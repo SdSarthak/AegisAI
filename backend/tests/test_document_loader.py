@@ -27,12 +27,23 @@ class TestLoadDocumentsFromPaths:
     """Unit tests for load_documents_from_paths() file validation."""
 
     def test_file_below_minimum_size_raises_valueerror(self, tmp_path):
-        """File smaller than _MIN_PDF_SIZE_BYTES raises ValueError with path."""
+        """File smaller than _MIN_PDF_SIZE_BYTES raises ValueError naming the file, not its path."""
         small_file = tmp_path / "tiny.pdf"
         small_file.write_bytes(b"%PDF-small-placeholder")
 
-        with pytest.raises(ValueError, match=str(small_file)):
+        with pytest.raises(ValueError, match="tiny.pdf") as excinfo:
             load_documents_from_paths([str(small_file)])
+        assert str(tmp_path) not in str(excinfo.value)
+
+    def test_stored_upload_prefix_is_hidden(self, tmp_path):
+        """Stored uploads are '<uuid hex>_<name>'; errors show the original name."""
+        small_file = tmp_path / ("0123456789abcdef0123456789abcdef" + "_policy.pdf")
+        small_file.write_bytes(b"x")
+
+        with pytest.raises(ValueError) as excinfo:
+            load_documents_from_paths([str(small_file)])
+        assert "policy.pdf" in str(excinfo.value)
+        assert "0123456789abcdef" not in str(excinfo.value)
 
     def test_file_below_minimum_size_mention_bytes_in_error(self, tmp_path):
         """Error message should mention the byte threshold."""
@@ -51,8 +62,9 @@ class TestLoadDocumentsFromPaths:
         small_file = tmp_path / "tiny.pdf"
         small_file.write_bytes(b"x")
 
-        with pytest.raises(ValueError, match=str(small_file)):
+        with pytest.raises(ValueError, match="tiny.pdf") as excinfo:
             load_documents_from_paths([str(valid_file), str(small_file)])
+        assert "valid.pdf" not in str(excinfo.value)
 
     @patch("app.modules.rag.document_loader.RecursiveCharacterTextSplitter")
     def test_corrupt_pdf_raises_valueerror_with_filename(
