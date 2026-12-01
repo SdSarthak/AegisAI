@@ -126,7 +126,7 @@ export default function Analytics() {
         },
         {
           label: "Avg Score",
-          value: json.average_compliance_score != null ? `${Math.round(json.average_compliance_score * 100)}%` : "N/A",
+          value: json.average_compliance_score != null ? `${Math.round(json.average_compliance_score)}%` : "N/A",
           icon: TrendingUp,
           color: "text-green-600 dark:text-green-400",
           bg: "bg-green-50 dark:bg-green-500/10",
@@ -164,7 +164,7 @@ export default function Analytics() {
         const label = date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
         return {
           name: label,
-          score: s.compliance_score != null ? Math.round(s.compliance_score * 100) : 0,
+          score: s.compliance_score != null ? Math.round(s.compliance_score) : 0,
         };
       });
       setLineChartData(mapped);
@@ -187,7 +187,7 @@ export default function Analytics() {
       }
       const mapped: BarChartPoint[] = systems.map((s: { name: string; risk_score: number }) => ({
         name: s.name,
-        risk: s.risk_score != null ? Math.round(s.risk_score * 100) : 0,
+        risk: s.risk_score != null ? Math.round(s.risk_score) : 0,
       }));
       setBarChartData(mapped);
     } catch {

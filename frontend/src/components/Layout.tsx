@@ -53,7 +53,7 @@ export default function Layout() {
                 isCollapsed ? 'sr-only' : ''
               }`}
             >
-              AI Compliance
+              AegisAI
             </span>
           </div>
 
