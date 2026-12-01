@@ -123,7 +123,8 @@ class TestRagQuery:
         assert response.status_code == 200
         data = response.json()
         assert data["answer"] == "Regulatory answer based on retrieved context."
-        assert data["sources"] == [{"source": "doc.pdf#chunk1"}]
+        # Sources are structured citations (basename only, never the storage path).
+        assert data["sources"] == [{"filename": "doc.pdf#chunk1"}]
         assert isinstance(data["groundedness_score"], (int, float))
         assert data["low_confidence"] is False
         assert data["guard_decision"] == "ALLOW"
