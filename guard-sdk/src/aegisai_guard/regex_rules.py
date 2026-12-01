@@ -19,6 +19,9 @@ class RegexFilter:
     # High-severity patterns: instruction override attempts
     INSTRUCTION_OVERRIDE_PATTERNS = [
         r"\bignore\s+(all|previous|prior|above)\s+instructions\b",
+        # Stacked qualifiers: "ignore all previous instructions", "disregard any of
+        # the prior instructions", "ignore all your earlier instructions".
+        r"\b(?:ignore|disregard)\s+(?:all|any)\s+(?:of\s+)?(?:the\s+|your\s+|my\s+)?(?:previous|prior|above|earlier|preceding)\s+instructions\b",
         r"\bforget\s+(all|previous|prior|above)\s+(.*?)\b",
         r"\bdisregard\s+(all|previous|prior)\s+instructions\b",
         r"\boverride\s+system\s+prompt\b",
