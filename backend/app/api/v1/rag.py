@@ -37,6 +37,7 @@ from app.models.rag_feedback import RAGFeedback
 from app.models.rag_query import RagQuery
 from app.models.user import SubscriptionTier, User
 from app.modules.llm.llm_client import LLMClient
+from app.modules.rag.citations import build_source_citation
 from app.modules.rag.document_loader import load_documents_from_paths
 from app.modules.rag.streaming import stream_rag_answer
 from app.modules.rag.vector_store import create_vector_store, load_vector_store
@@ -616,11 +617,13 @@ def query_knowledge_base(
         latency_ms = (time.monotonic() - t_start) * 1000
 
         source_docs = result.get("source_documents", [])
-        from app.modules.rag.retrieval_chain import _build_source_citation
         sources = result.get("cached_sources") or [
-            _build_source_citation(doc) for doc in source_docs
+            build_source_citation(doc) for doc in source_docs
         ]
-        source_labels = [str(source.get("source", "")) for source in sources]
+        source_labels = [
+            str(source.get("source") or source.get("filename") or "")
+            for source in sources
+        ]
         answer = str(result.get("result", ""))
         chunks_total = int(result.get("chunks_total", len(source_docs)))
         chunks_dropped = int(result.get("chunks_dropped", 0))
