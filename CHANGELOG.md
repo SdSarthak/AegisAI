@@ -5,7 +5,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
-## [0.2.0] — Unreleased
+## [0.2.0] — 2026-12-01
 
 Everything since 0.1.0, most of it contributed during GSSoC 2026 (May–August 2026), plus the post-program cleanup.
 
@@ -41,7 +41,7 @@ Everything since 0.1.0, most of it contributed during GSSoC 2026 (May–August 2
   - Regulation plugin loader for YAML rulesets.
   - Structured JSON logging with request IDs, Prometheus `/metrics` and OpenTelemetry hooks.
 - **Developer tooling:** pre-commit hooks, a Guard model evaluation workflow, a stale issue/PR workflow, contributor program rules, and issue/PR templates.
-- **Guard SDK** packaging and PyPI publishing workflow (`guard-sdk/`).
+- **Guard SDK 0.2.0** packaging and PyPI publishing workflow (`guard-sdk/`). The base install works without the ML stack (deterministic rules); `pip install "aegisai-guard[ml]"` adds the fine-tuned classifier. The publish workflow refuses tags that don't match the package version.
 
 ### Changed
 - Docker Compose respects `backend/.env` and keeps database credentials consistent (see Upgrade notes).
@@ -67,6 +67,10 @@ Everything since 0.1.0, most of it contributed during GSSoC 2026 (May–August 2
   - The Guard classifier no longer crashes on Windows when stdout isn't UTF-8.
 
 ### Security
+- **RAG privacy (#1717):** MLflow tracking logs question/answer hashes and lengths only; raw questions and answers are no longer stored.
+- **Error details (#1711):** RAG endpoints no longer return server paths or raw exception text; details go to the server logs.
+- **Streaming RAG (#1493):** retrieved chunks are scanned for injected instructions and dropped, as on `/rag/query`, and sanitized questions and dropped chunks are audited. Grounding verification is not yet applied to streamed answers.
+- **Guard detection:** "ignore/disregard all previous instructions" phrasings are now caught by the regex layer (previously only a single qualifier was matched).
 - **Webhook SSRF and DNS rebinding (#1530):** URLs are validated at creation and delivery. At delivery the host is resolved and rejected if any address is not public, and the request is pinned to the checked address (original Host header and TLS hostname kept). Redirects are not followed.
 - **FAISS index signing (#1490):** indexes are signed with an HMAC over `index.faiss` and `index.pkl` (key: `FAISS_INDEX_SIGNING_KEY`, falling back to `SECRET_KEY`). Unsigned or modified indexes are refused before anything is unpickled.
 - **CSRF and bearer auth (#1062):** bearer-authenticated requests skip the double-submit CSRF check, which had been rejecting every write from the UI, SDK and GitHub Action.

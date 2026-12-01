@@ -188,7 +188,7 @@ class TestRagIngest:
     def test_faiss_build_failure_returns_503(self, mock_load, mock_create, client, mock_rag_user):
         """
         6. If the FAISS build step raises an exception, the endpoint should
-        return 503 with the error forwarded in the detail field.
+        return 503 with a generic message (internal details stay in the logs).
         """
         mock_load.return_value = [MagicMock()]
         mock_create.side_effect = RuntimeError("Embedding model unavailable")
@@ -200,8 +200,8 @@ class TestRagIngest:
             )
 
         assert response.status_code == 503
-        assert "FAISS" in response.json()["detail"]
-        assert "Embedding model unavailable" in response.json()["detail"]
+        assert "document index" in response.json()["detail"]
+        assert "Embedding model unavailable" not in response.json()["detail"]
 
     # ------------------------------------------------------------------
     # Auth

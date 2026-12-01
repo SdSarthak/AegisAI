@@ -485,8 +485,14 @@ export interface HealthResponse {
   service: string;
 }
 
+// /health is served at the backend root, not under /api/v1. With an absolute
+// VITE_API_BASE_URL use that origin; otherwise the dev server proxies /health.
+const HEALTH_URL = /^https?:\/\//.test(API_BASE_URL)
+  ? `${new URL(API_BASE_URL).origin}/health`
+  : '/health'
+
 export const checkHealth = async (): Promise<HealthResponse> => {
-  const response = await axios.get<HealthResponse>("/health")
+  const response = await axios.get<HealthResponse>(HEALTH_URL)
   return response.data;
 }
 

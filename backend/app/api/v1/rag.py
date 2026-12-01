@@ -316,6 +316,41 @@ def _rebuild_index_from_documents(
     return _index_size_bytes(user_id=user_id)
 
 
+class _ScannedRetriever:
+    """Retriever wrapper that drops chunks the Guard rates high-severity.
+
+    Mirrors the chunk filtering of ``GroundedRetrievalQA`` (used by
+    ``/rag/query``) for the streaming endpoint, so injected instructions in an
+    uploaded document never reach the LLM.
+    """
+
+    def __init__(self, retriever: Any, on_dropped: Any = None) -> None:
+        self._retriever = retriever
+        self._on_dropped = on_dropped
+
+    def get_relevant_documents(self, query: str) -> list[Any]:
+        from app.modules.rag.retrieval_chain import _get_chunk_guard
+
+        documents = list(self._retriever.get_relevant_documents(query))
+        guard = _get_chunk_guard()
+        safe_documents = []
+        for document in documents:
+            scan = guard.scan_chunk(str(getattr(document, "page_content", "")))
+            if str(scan.get("severity", "low")).lower() == "high":
+                continue
+            safe_documents.append(document)
+        dropped = len(documents) - len(safe_documents)
+        if dropped:
+            logger.warning(
+                "Dropped %d of %d retrieved chunks with injection patterns (stream)",
+                dropped,
+                len(documents),
+            )
+            if self._on_dropped is not None:
+                self._on_dropped(len(documents), dropped)
+        return safe_documents
+
+
 def _current_user_id(current_user: User) -> Optional[int]:
     user_id = getattr(current_user, "id", None)
     return user_id if isinstance(user_id, int) else None
@@ -447,11 +482,12 @@ def ingest_documents(
             index_size_bytes = _rebuild_index_from_documents(
                 user_documents, user_id=current_user.id
             )
-        except Exception as exc:
+        except Exception:
             db.rollback()
+            logger.exception("Failed to build FAISS index during ingest")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Failed to build FAISS index: {exc}",
+                detail="Failed to build the document index. Please try again later.",
             )
 
         db.commit()
@@ -845,13 +881,50 @@ async def query_knowledge_base_stream(
 
     try:
         vector_store = load_vector_store(user_id=current_user.id)
-    except FileNotFoundError as exc:
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            detail=(
+                "No documents have been ingested yet. "
+                "Upload documents with POST /api/v1/rag/ingest first."
+            ),
+        )
+    except RuntimeError:
+        logger.exception("Could not load the FAISS index for streaming")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The document index could not be loaded. Re-ingest your documents.",
         )
 
-    retriever = vector_store.as_retriever(search_kwargs={"k": 5})
+    if guarded_question.guard_decision == "SANITIZE":
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_QUERY_SANITIZED",
+            decision="SANITIZE",
+            request=request,
+            reasoning=guarded_question.reasoning,
+            changes_summary=guarded_question.changes_summary,
+        )
+
+    def _record_dropped_chunks(chunks_total: int, chunks_dropped: int) -> None:
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_CHUNK_DROPPED",
+            decision=guarded_question.guard_decision,
+            request=request,
+            chunks_total=chunks_total,
+            chunks_dropped=chunks_dropped,
+        )
+
+    # Scan retrieved chunks for injected instructions, as /rag/query does.
+    retriever = _ScannedRetriever(
+        vector_store.as_retriever(search_kwargs={"k": 5}),
+        on_dropped=_record_dropped_chunks,
+    )
     llm_client = LLMClient()
 
     generator = stream_rag_answer(

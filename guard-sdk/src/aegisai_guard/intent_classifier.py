@@ -6,16 +6,28 @@ import re
 from typing import List, Tuple, Dict, Optional
 from dataclasses import dataclass
 from pathlib import Path
-import numpy as np
+# The ML stack is optional: `pip install "aegisai-guard[ml]"` enables the
+# fine-tuned classifier; without it the deterministic heuristics are used.
+try:
+    import numpy as np
+    import torch
+    from torch.optim import AdamW
+    from torch.utils.data import DataLoader, Dataset
+    from transformers import (
+        AutoModelForSequenceClassification,
+        AutoTokenizer,
+        get_linear_schedule_with_warmup,
+    )
 
-import torch
-from torch.utils.data import DataLoader, Dataset
-from transformers import (
-    AutoTokenizer,
-    AutoModelForSequenceClassification,
-    AdamW,
-    get_linear_schedule_with_warmup,
-)
+    ML_AVAILABLE = True
+except ImportError:  # base install
+    np = torch = AdamW = DataLoader = None
+    AutoModelForSequenceClassification = AutoTokenizer = None
+    get_linear_schedule_with_warmup = None
+    Dataset = object
+    ML_AVAILABLE = False
+
+_ML_INSTALL_HINT = 'Install the ML extra to use the fine-tuned classifier: pip install "aegisai-guard[ml]"'
 
 from .regex_rules import RegexFilter
 
@@ -134,8 +146,10 @@ class IntentClassifier:
             model_path: Path to trained model directory. If None, auto-detects.
             device: Device to use ('cpu' or 'cuda'). Auto-detects GPU if None.
         """
-        # Auto-detect device
-        if device is None:
+        # Auto-detect device (only meaningful with the ML extra installed)
+        if torch is None:
+            self.device = None
+        elif device is None:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         else:
             self.device = torch.device(device)
@@ -155,7 +169,11 @@ class IntentClassifier:
             os.path.join(model_path, ".trained")
         )
         
-        if model_exists and has_weights and trained_marker:
+        if model_exists and has_weights and trained_marker and not ML_AVAILABLE:
+            print(f"[WARNING] Fine-tuned model found at {model_path}, but the ML extra is not installed.")
+            print(f"  {_ML_INSTALL_HINT}")
+            self._load_heuristic_fallback()
+        elif model_exists and has_weights and trained_marker:
             print(f"[OK] Loading fine-tuned model from {model_path}")
             try:
                 self.tokenizer = AutoTokenizer.from_pretrained(model_path)
@@ -168,7 +186,7 @@ class IntentClassifier:
         else:
             if model_exists and has_weights and not trained_marker:
                 print(
-                    f"[WARNING] Model weights found at {model_path} but no .trained marker — "
+                    f"[WARNING] Model weights found at {model_path} but no .trained marker; "
                     "the model has not been fine-tuned."
                 )
             print(f"[WARNING] Fine-tuned model not found at {model_path}")
@@ -202,6 +220,8 @@ class IntentClassifier:
     
     def _load_pretrained(self):
         """Load pre-trained DeBERTa model for explicit fine-tuning only."""
+        if not ML_AVAILABLE:
+            raise ImportError(_ML_INSTALL_HINT)
         print("Loading pre-trained DeBERTa v3 small...")
         model_name = "microsoft/deberta-v3-small"
         self.tokenizer = AutoTokenizer.from_pretrained(model_name)

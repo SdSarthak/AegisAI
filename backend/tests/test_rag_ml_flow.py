@@ -38,17 +38,22 @@ def test_log_query_records_rag_metrics():
             latency_ms=125.5,
         )
 
-    mock_log_param.assert_called_once_with(
-        "question",
-        "What does the EU AI Act require?",
-    )
+    import hashlib
+
+    params = {call.args[0]: call.args[1] for call in mock_log_param.call_args_list}
+    assert params == {
+        "question_hash": hashlib.sha256(b"What does the EU AI Act require?").hexdigest(),
+        "question_length": 32,
+        "answer_hash": hashlib.sha256(b"Maintain technical documentation.").hexdigest(),
+    }
     mock_log_metric.assert_any_call("answer_length", 33)
     mock_log_metric.assert_any_call("source_count", 2)
     mock_log_metric.assert_any_call("response_latency_ms", 125.5)
     mock_log_metric.assert_any_call("cache_hit", 0.0)
     mock_log_metric.assert_any_call("cache_exact_hit", 0.0)
     mock_log_metric.assert_any_call("cache_semantic_hit", 0.0)
-    mock_log_text.assert_called_once_with("Maintain technical documentation.", "answer.txt")
+    # The answer text is never stored as an artifact.
+    mock_log_text.assert_not_called()
 
 
 def test_log_query_exact_cache_hit():
@@ -139,26 +144,22 @@ def test_log_query_mlflow_failure_is_silent():
         )
 
 
-def test_log_query_question_truncation():
-    """Questions longer than 500 chars should be truncated before logging."""
+def test_log_query_never_logs_raw_text():
+    """Neither the question nor the answer text may reach MLflow (#1717)."""
     ml_flow, fake_mlflow = _reload_mlflow()
     mock_run = _mock_run_ctx()
 
-    long_question = "A" * 600
+    question = "Confidential: does our CV screener for ACME count as high-risk?"
+    answer = "Yes, under Annex III point 4(a)."
 
     with (
         patch.object(ml_flow.settings, "MLFLOW_TRACKING_URI", ""),
         patch.object(fake_mlflow, "start_run", return_value=mock_run),
         patch.object(fake_mlflow, "log_param") as mock_log_param,
-        patch.object(fake_mlflow, "log_text"),
+        patch.object(fake_mlflow, "log_text") as mock_log_text,
     ):
-        ml_flow.log_query(
-            question=long_question,
-            answer="Short answer.",
-            sources=[],
-            latency_ms=10.0,
-        )
+        ml_flow.log_query(question=question, answer=answer, sources=[], latency_ms=10.0)
 
-    logged_question = mock_log_param.call_args[0][1]
-    assert len(logged_question) == 500, "Question should be truncated to 500 chars"
-    assert logged_question == "A" * 500
+    logged_values = [str(call.args[1]) for call in mock_log_param.call_args_list]
+    assert all("ACME" not in value and "Annex" not in value for value in logged_values)
+    mock_log_text.assert_not_called()
