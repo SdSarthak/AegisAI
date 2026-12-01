@@ -437,9 +437,15 @@ def ingest_documents(
         db.flush()
 
         try:
-            all_documents = db.query(RAGDocument).order_by(RAGDocument.id.asc()).all()
+            # Rebuild only from this user's documents: indexes are per user.
+            user_documents = (
+                db.query(RAGDocument)
+                .filter(RAGDocument.uploaded_by_id == current_user.id)
+                .order_by(RAGDocument.id.asc())
+                .all()
+            )
             index_size_bytes = _rebuild_index_from_documents(
-                all_documents, user_id=current_user.id
+                user_documents, user_id=current_user.id
             )
         except Exception as exc:
             db.rollback()
@@ -500,7 +506,12 @@ def delete_rag_document(
     db.delete(document)
     db.flush()
 
-    remaining_documents = db.query(RAGDocument).order_by(RAGDocument.id.asc()).all()
+    remaining_documents = (
+        db.query(RAGDocument)
+        .filter(RAGDocument.uploaded_by_id == current_user.id)
+        .order_by(RAGDocument.id.asc())
+        .all()
+    )
     try:
         index_size_bytes = _rebuild_index_from_documents(
             remaining_documents, user_id=current_user.id
