@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.2.0] — Unreleased
+
 Everything since 0.1.0, most of it contributed during GSSoC 2026 (May–August 2026), plus the post-program cleanup.
 
 ### Upgrade notes
