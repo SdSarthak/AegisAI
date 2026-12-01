@@ -1,7 +1,8 @@
 """Transformer-based intent classifier for detecting prompt injection attempts."""
 
-import os
 import json
+import logging
+import os
 import re
 from typing import List, Tuple, Dict, Optional
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from sklearn.metrics import classification_report, confusion_matrix, f1_score
 
 from . import guard_config as config
 from .regex_rules import RegexFilter
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -119,7 +122,7 @@ class IntentClassifier:
         )
 
         if model_exists and has_weights and trained_marker:
-            print(f"✓ Loading fine-tuned model from {model_path}")
+            logger.info("Loading fine-tuned Guard model from %s", model_path)
             try:
                 from transformers import (
                     AutoTokenizer,
@@ -131,20 +134,23 @@ class IntentClassifier:
                     model_path
                 )
                 self.uses_heuristic_fallback = False
-                print(f"✓ Model and tokenizer loaded successfully")
+                logger.info("Guard model and tokenizer loaded")
             except Exception as e:
-                print(f"⚠ Failed to load model: {e}. Falling back to deterministic rules.")
+                logger.warning(
+                    "Failed to load Guard model (%s); falling back to deterministic rules.", e
+                )
                 self._load_heuristic_fallback()
         else:
             if model_exists and has_weights and not trained_marker:
-                print(
-                    f"⚠ Model weights found at {model_path} but no .trained marker — "
-                    "the model has not been fine-tuned."
+                logger.warning(
+                    "Model weights found at %s but no .trained marker; "
+                    "the model has not been fine-tuned.",
+                    model_path,
                 )
-            print(f"⚠ Fine-tuned model not found at {model_path}")
-            print(
-                "  Using deterministic heuristic fallback. Run training pipeline to produce "
-                "a fine-tuned classifier for semantic coverage."
+            logger.warning(
+                "Fine-tuned Guard model not found at %s; using the deterministic "
+                "heuristic fallback. Run the training pipeline for semantic coverage.",
+                model_path,
             )
             self._load_heuristic_fallback()
 

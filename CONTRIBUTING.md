@@ -88,8 +88,7 @@ Typical work:
 ### Prerequisites
 - Python 3.11+
 - Node.js 20+
-- Docker & Docker Compose
-- PostgreSQL 15 (or just use Docker)
+- Optional: Docker & Docker Compose (see the README quick start). Without Docker, SQLite works for local development and Redis is optional.
 
 ### Backend
 
@@ -102,8 +101,9 @@ source venv/bin/activate
 # venv\Scripts\activate.bat
 # Windows PowerShell
 # venv\Scripts\Activate.ps1
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.11.0"   # CPU-only build
 pip install -r requirements.txt
-cp .env.example .env      # fill in your keys
+cp .env.example .env      # set SECRET_KEY; DATABASE_URL=sqlite:///./aegisai.db is fine locally
 uvicorn app.main:app --reload
 ```
 

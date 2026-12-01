@@ -95,7 +95,9 @@ Compose runs PostgreSQL with `postgres`/`postgres` by default and wires the back
 | Backend API | http://localhost:8000 |
 | Swagger UI | http://localhost:8000/docs |
 
-### Option 2 — Manual
+### Option 2 — Manual (no Docker)
+
+You need Python 3.11+ and Node.js 20+. PostgreSQL and Redis are optional for local development.
 
 ```bash
 # Backend
@@ -107,15 +109,24 @@ source venv/bin/activate
 # venv\Scripts\activate.bat
 # Windows PowerShell
 # venv\Scripts\Activate.ps1
+
+# CPU-only PyTorch first (avoids a multi-GB CUDA download), then the rest
+pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.11.0"
 pip install -r requirements.txt
-cp .env.example .env   # fill in values
+
+cp .env.example .env
+# In .env set SECRET_KEY (openssl rand -hex 32). For the quickest start use SQLite:
+#   DATABASE_URL=sqlite:///./aegisai.db
+# Leave REDIS_URL empty unless Redis is running (keep DEBUG=true in that case).
 uvicorn app.main:app --reload   # creates the database tables on first start
 
 # Frontend (new terminal)
 cd frontend
 npm install
-npm run dev
+npm run dev                     # http://localhost:5173, proxies /api to the backend
 ```
+
+To use PostgreSQL instead, point `DATABASE_URL` at it, for example `postgresql://postgres:postgres@localhost:5432/aegisai_db`.
 
 For hosted frontend deployments, set `VITE_API_BASE_URL` to the backend API origin, for example `http://localhost:8000/api/v1` locally or your deployed backend URL in production.
 
