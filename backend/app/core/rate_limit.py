@@ -123,7 +123,9 @@ return {current, ttl}
             args=[cost, window_seconds],
         )
 
-        if int(current) > limit:
+        # A peek (cost == 0) asks whether one more attempt would exceed the
+        # limit; a consuming call has already added its cost to ``current``.
+        if int(current) + (0 if cost > 0 else 1) > limit:
             retry_after = int(ttl) if int(ttl) > 0 else window_seconds
             return True, retry_after
 
@@ -149,7 +151,10 @@ return {current, ttl}
             while attempts and attempts[0] <= window_start:
                 attempts.popleft()
 
-            if len(attempts) + cost > limit:
+            # A peek (cost == 0) asks whether one more attempt would exceed
+            # the limit. Without this, attempts can never exceed the limit
+            # (consuming calls stop recording at it), so a peek never blocks.
+            if len(attempts) + max(cost, 1) > limit:
                 retry_after = (
                     max(
                         1,
