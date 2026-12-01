@@ -19,7 +19,10 @@ jobs:
           cache: pip
       - name: Install dependencies
         working-directory: backend
-        run: pip install -r requirements.txt
+        # CPU-only PyTorch first, so CI does not download the CUDA stack.
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu "$(grep -E '^torch[<>=!~ ]' requirements.txt)"
+          pip install -r requirements.txt
       - name: Auto-discover and run all pytest tests
         working-directory: backend
         env:
