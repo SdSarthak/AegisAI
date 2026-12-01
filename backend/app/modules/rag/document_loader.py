@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 
 from langchain_community.document_loaders import PyPDFLoader, S3DirectoryLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -28,6 +29,13 @@ def load_documents_from_s3():
     return splitter.split_documents(documents)
 
 
+
+def _display_name(path: str) -> str:
+    """User-facing name for a stored upload: the original filename, never the server path."""
+    name = os.path.basename(path)
+    # Uploads are stored as "<uuid4 hex>_<original name>".
+    return re.sub(r"^[0-9a-f]{32}_", "", name)
+
 def load_documents_from_paths(file_paths: list[str]):
     """Load documents from a list of local PDF file paths.
 
@@ -45,8 +53,10 @@ def load_documents_from_paths(file_paths: list[str]):
         if size < _MIN_PDF_SIZE_BYTES:
             rejected.append(path)
     if rejected:
+        logger.warning("Rejected undersized PDF uploads: %s", rejected)
         raise ValueError(
-            f"File(s) below minimum size ({_MIN_PDF_SIZE_BYTES} bytes): {rejected}"
+            f"File(s) too small to be valid PDFs (minimum {_MIN_PDF_SIZE_BYTES} bytes): "
+            + ", ".join(_display_name(path) for path in rejected)
         )
 
     documents = []
@@ -57,7 +67,7 @@ def load_documents_from_paths(file_paths: list[str]):
         except Exception as exc:  # noqa: BLE001
             logger.warning("Skipping corrupt PDF %s: %s", path, exc)
             raise ValueError(
-                f"Failed to parse PDF '{os.path.basename(path)}': {exc}"
+                f"Could not read '{_display_name(path)}' as a PDF document."
             ) from exc
 
     splitter = RecursiveCharacterTextSplitter(

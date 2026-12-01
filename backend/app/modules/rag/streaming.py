@@ -185,7 +185,10 @@ async def stream_rag_answer(
             docs = retriever.get_relevant_documents(question)
         except Exception as exc:
             logger.exception("rag.stream.retrieval_failed")
-            yield sse("error", {"code": "retrieval_failed", "message": str(exc)})
+            yield sse(
+                "error",
+                {"code": "retrieval_failed", "message": "Could not retrieve documents for this question."},
+            )
             return
 
         context, citations = _build_context_and_citations(docs)
@@ -223,7 +226,10 @@ async def stream_rag_answer(
                 yield sse("token", {"delta": delta})
         except Exception as exc:
             logger.exception("rag.stream.llm_failed")
-            yield sse("error", {"code": "llm_failed", "message": str(exc)})
+            yield sse(
+                "error",
+                {"code": "llm_failed", "message": "The language model request failed. Please try again."},
+            )
             finish_reason = "error"
             return
 
