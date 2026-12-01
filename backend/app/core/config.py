@@ -111,12 +111,18 @@ class Settings(BaseSettings):
             "password",
             "test",
         }
-        if v.strip().lower() in known_weak_secrets:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError(
+                "SECRET_KEY must not be empty or whitespace-only. "
+                "Generate one with: openssl rand -hex 32"
+            )
+        if stripped.lower() in known_weak_secrets:
             raise ValueError(
                 "SECRET_KEY is set to a well-known insecure default value. "
                 "Generate a strong secret with: openssl rand -hex 32"
             )
-        if not info.data.get("DEBUG") and len(v) < 32:
+        if not info.data.get("DEBUG") and len(stripped) < 32:
             raise ValueError(
                 "SECRET_KEY must be at least 32 characters in production mode. "
                 "Generate one with: openssl rand -hex 32"
