@@ -608,8 +608,6 @@ Badge colour by risk level:
 
 ## Notifications
 
-> **Status:** Model and Alembic migration in progress (PR #175). Endpoint scaffold present — responses will be empty until the migration is applied.
-
 ### GET /notifications
 
 List notifications for the authenticated user.
