@@ -40,7 +40,7 @@
 
 ## Live Demo
 
-https://aegis-ai-sigma-seven.vercel.app
+A hosted demo is not available yet: the frontend at https://aegis-ai-sigma-seven.vercel.app has no backend behind it, so sign-up and login won't work there ([#1177](https://github.com/SdSarthak/AegisAI/issues/1177)). Run it locally with the [Quick Start](#quick-start) instead; it takes a few minutes.
 
 ---
 
@@ -54,7 +54,7 @@ The **EU AI Act** entered into force in August 2024 and applies in stages: prohi
 |---|---|
 | **Compliance Engine** | Register AI systems, classify EU AI Act risk (Minimal / Limited / High / Unacceptable), generate required documentation (Technical Docs, Risk Assessment, Conformity Declaration), export as PDF |
 | **LLM Guard** | Real-time prompt injection detection using regex + DeBERTa-v3 ML classifier — protect your LLM APIs with per-user rate limiting and a standalone SDK |
-| **RAG Intelligence** | Ask natural language questions about EU AI Act, GDPR, ISO 42001 — grounded answers from regulatory source docs with feedback and quality tracking |
+| **RAG Intelligence** | Ask natural language questions about EU AI Act, GDPR, ISO 42001 — grounded answers from regulatory source docs with feedback and quality tracking. The knowledge base starts empty: upload the regulation PDFs you want to query ([#1473](https://github.com/SdSarthak/AegisAI/issues/1473)) |
 
 ---
 
