@@ -13,7 +13,6 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 import asyncio
 import hashlib
-import json
 import logging
 import mimetypes
 import os
@@ -801,13 +800,37 @@ async def query_knowledge_base_stream(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Stream a regulatory answer as Server-Sent Events."""
-    del request
+    # Mirror /query: refuse before streaming starts so the client gets a
+    # normal HTTP error, and record the decision in the RAG audit log.
+    if guarded_question.guard_decision == "ERROR":
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_GUARD_ERROR",
+            decision="ERROR",
+            request=request,
+            reasoning=guarded_question.reasoning,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The query safety scanner is unavailable. Please try again later.",
+        )
 
-    if guarded_question.guard_decision in ("ERROR", "BLOCK"):
-        reason = guarded_question.reasoning or "Query blocked by guard"
-        async def error_stream():
-            yield f"event: error\ndata: {json.dumps({'error': 'query_blocked', 'reason': reason})}\n\n"
-        return StreamingResponse(error_stream(), media_type="text/event-stream")
+    if guarded_question.guard_decision == "BLOCK":
+        _log_rag_audit(
+            db,
+            user_id=getattr(current_user, "id", None),
+            question=guarded_question.original_question,
+            event_type="RAG_QUERY_BLOCKED",
+            decision="BLOCK",
+            request=request,
+            reasoning=guarded_question.reasoning,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your query contains patterns that cannot be processed.",
+        )
 
     try:
         vector_store = load_vector_store(user_id=current_user.id)
