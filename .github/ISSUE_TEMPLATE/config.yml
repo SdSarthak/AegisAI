@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/SdSarthak/AegisAI/discussions
+    about: Ask questions and discuss ideas in GitHub Discussions before opening an issue.
+  - name: Security vulnerability
+    url: https://github.com/SdSarthak/AegisAI/security/advisories/new
+    about: Please report vulnerabilities privately, not as a public issue.

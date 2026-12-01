@@ -8,6 +8,7 @@ First off — thank you! AegisAI is built by the community and every contributio
 
 - [Code of Conduct](#code-of-conduct)
 - [How to Contribute](#how-to-contribute)
+- [Contributor Programs](#contributor-programs)
 - [Issue Labels — Find Your Level](#issue-labels--find-your-level)
 - [Development Setup](#development-setup)
 - [Pull Request Process](#pull-request-process)
@@ -24,50 +25,61 @@ By participating, you agree to our [Code of Conduct](CODE_OF_CONDUCT.md). Be kin
 
 ## How to Contribute
 
-1. **Find an issue** — browse [Issues](https://github.com/SdSarthak/AegisAI/issues) or create one describing what you want to build.
-2. **Comment** on the issue to claim it before starting — avoids duplicate work.
-3. **Fork** the repo and create a branch: `git checkout -b feat/your-feature-name`
-4. **Build** your change (see Development Setup below).
-5. **Test** your code: `pytest backend/tests/`
-6. **Open a PR** against `main` — use the PR template.
+1. **Find an issue** — browse [open issues](https://github.com/SdSarthak/AegisAI/issues), starting with [`good first issue`](https://github.com/SdSarthak/AegisAI/labels/good%20first%20issue). For anything not already tracked, open an issue first and describe what you want to change.
+2. **Ask to be assigned** — comment on the issue. Start work once a maintainer assigns it to you; this avoids several people building the same thing.
+3. **Fork** the repo and create a branch from the latest `main`: `git checkout -b feat/short-description`
+4. **Build** your change (see [Development Setup](#development-setup)).
+5. **Test** it: `cd backend && pytest`, and for frontend changes `cd frontend && npm run lint && npm run build`.
+6. **Open a PR** against `main`, fill in the PR template and link the issue (`Closes #123`).
+
+Small fixes (typos, broken links, obvious one-line bugs) don't need an issue or an assignment. Just open the PR.
+
+---
+
+## Contributor Programs
+
+AegisAI takes part in open-source contributor programs (for example GSSoC and Hacktoberfest). Program participants follow the same process as everyone else, plus these rules that keep the queue reviewable:
+
+- **One assigned issue at a time.** Finish or release it before asking for another.
+- **Assignments expire after 7 days without visible progress** (a draft PR or an update on the issue). The issue is then unassigned and open to others.
+- **At most 2 open PRs per contributor.** Additional PRs will be closed without review.
+- **Each PR must link an issue that is assigned to you**, except the small fixes described above.
+- **No bulk or mass-generated PRs.** Splitting one change into many PRs, re-submitting the same change under a different title, or opening PRs for problems that already have an open PR will be closed.
+- **You must understand and be able to explain every line you submit.** PRs that don't build, don't match the description, or add tests that don't test anything will be closed.
+- Program labels (points, difficulty) are applied by maintainers at merge time. Please don't ask for labels in comments.
+
+PRs and issues with no activity for 30 days are marked stale and closed two weeks later. You can always reopen or resubmit after rebasing onto `main`.
 
 ---
 
 ## Issue Labels — Find Your Level
 
 ### Beginner (`good first issue`)
-No deep domain knowledge required. Great for getting familiar with the codebase.
+No deep domain knowledge required. Each one is scoped to a single file or behaviour and lists where to start.
 
-Examples:
-- Add missing docstrings to API endpoints
-- Improve error messages (make them human-readable)
-- Add type hints to functions that are missing them
-- Fix a typo in documentation
-- Add one more EU AI Act risk factor to the classification questionnaire
-- Write a unit test for an existing function
+Typical work:
+- Improve an unclear API error message or validation response
+- Add a missing test for an existing function (real behaviour, not mocks of the thing under test)
+- Fix a UI inconsistency (dark mode, empty/loading states, accessibility labels)
+- Fix inaccurate or outdated documentation
 
 ### Intermediate (`help wanted`)
 Requires understanding of the architecture and one of the three modules.
 
-Examples:
-- Add audit logging for Guard scan decisions (persist to DB)
-- Add per-user rate limiting on `POST /guard/scan`
-- Build a `GET /guard/stats` endpoint (block/allow/sanitize counts per user)
-- Add a `POST /rag/ingest` endpoint to upload custom PDF documents
-- Add more compliance document templates (Data Governance, Transparency Notice)
-- Add pagination to list endpoints
+Typical work:
+- New compliance document templates (Data Governance, Transparency Notice)
+- Extending analytics and dashboards on top of the existing endpoints
+- Guard rule and sanitizer improvements with evaluation data
+- RAG ingestion and retrieval-quality improvements
 
 ### Advanced (`high priority`)
-Architectural or ML work. Discuss in an issue before starting.
+Architectural or ML work. Discuss the approach in the issue before writing code.
 
-Examples:
-- Pre-load the EU AI Act, GDPR, ISO 42001, NIST AI RMF as RAG source documents
-- Integrate MLflow tracking into the RAG module
-- Add OAuth2 / Google SSO support
-- Build the analytics dashboard (compliance score over time charts)
-- Add streaming responses (SSE) for RAG queries
-- Fine-tune the Guard classifier on a larger prompt injection dataset
-- Add Slack / webhook notification support for compliance drift alerts
+Typical work:
+- Pre-loaded regulatory knowledge base (EU AI Act, GDPR, ISO 42001, NIST AI RMF) with a reproducible ingestion pipeline
+- Fine-tuning and publishing Guard classifier weights so CI can evaluate them
+- Multi-tenant organisations and role-based access
+- Publishing the Guard SDK to PyPI and a tagged release process
 
 ---
 
@@ -131,12 +143,12 @@ pre-commit run --all-files
 
 ## Pull Request Process
 
-1. Make sure tests pass locally before opening a PR.
-2. Keep PRs focused — one feature or fix per PR.
+1. Make sure tests pass locally before opening a PR, and that CI is green once it runs.
+2. Keep PRs focused — one feature or fix per PR. Don't commit generated files (`mlruns/`, `rag_documents/`, model weights, editor settings, lock files you didn't intend to change).
 3. Fill in the PR template completely.
 4. Link the issue your PR closes: `Closes #123`
-5. A maintainer will review within 48–72 hours.
-6. Address review comments and push to the same branch — the PR updates automatically.
+5. A maintainer will review as soon as possible, usually within a week. If a week passes with no response, a polite ping on the PR is welcome.
+6. Address review comments and push to the same branch — the PR updates automatically. If `main` has moved on and your PR conflicts, rebase it onto the latest `main`.
 
 ---
 
