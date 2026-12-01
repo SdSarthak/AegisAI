@@ -56,3 +56,33 @@ class TestSanitizeCsvField:
         """A plain number is returned as-is."""
         assert sanitize_csv_field("12345") == "12345"
         assert sanitize_csv_field("3.14159") == "3.14159"
+
+    def test_leading_spaces_before_equals(self):
+        """A formula character that follows leading spaces is still treated as a formula."""
+        assert sanitize_csv_field('  =HYPERLINK("http://x")') == '\'  =HYPERLINK("http://x")'
+
+    @pytest.mark.parametrize("trigger", ["=", "+", "-", "@"])
+    def test_leading_space_before_each_trigger(self, trigger):
+        """Every formula trigger is detected after a single leading space."""
+        value = f" {trigger}cmd"
+        assert sanitize_csv_field(value) == "'" + value
+
+    def test_leading_tab_before_formula(self):
+        """A formula character that follows a leading tab is prefixed."""
+        assert sanitize_csv_field("\t=1+1") == "'\t=1+1"
+
+    def test_leading_carriage_return_before_formula(self):
+        """A formula character that follows a leading carriage return is prefixed."""
+        assert sanitize_csv_field("\r=1+1") == "'\r=1+1"
+
+    def test_leading_tab_is_prefixed(self):
+        """A value starting with a tab is prefixed even if no formula character follows."""
+        assert sanitize_csv_field("\thello") == "'\thello"
+
+    def test_leading_carriage_return_is_prefixed(self):
+        """A value starting with a carriage return is prefixed without a following formula char."""
+        assert sanitize_csv_field("\rhello") == "'\rhello"
+
+    def test_leading_whitespace_before_plain_text_unchanged(self):
+        """Leading spaces followed by ordinary text are returned as-is."""
+        assert sanitize_csv_field("  hello = world") == "  hello = world"
