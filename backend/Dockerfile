@@ -11,7 +11,12 @@ RUN apt-get update && apt-get install -y \
 
 # Install Python dependencies
 COPY requirements.txt .
-RUN pip install --no-cache-dir --timeout=120 --retries=5 -r requirements.txt
+# Install the CPU-only PyTorch build first: the default PyPI wheel pulls in
+# several GB of CUDA libraries that this image never uses.
+RUN pip install --no-cache-dir --timeout=120 --retries=5 \
+        --index-url https://download.pytorch.org/whl/cpu \
+        "$(grep -E '^torch[<>=!~ ]' requirements.txt)" \
+    && pip install --no-cache-dir --timeout=120 --retries=5 -r requirements.txt
 
 # Copy application
 COPY . .
