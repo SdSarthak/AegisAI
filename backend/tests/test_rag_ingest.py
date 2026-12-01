@@ -26,7 +26,8 @@ def _make_pdf_upload(filename: str = "test.pdf", content: bytes = b"%PDF-1.4 fak
 def _mock_current_user():
     """Return a minimal fake User object accepted by get_current_user."""
     user = MagicMock()
-    user.id = "test-user-id"
+    # Integer id like a real User row; ingest only records int owner ids.
+    user.id = 4242
     user.email = "test@example.com"
     return user
 
@@ -395,7 +396,7 @@ class TestRagDocuments:
         assert not os.path.exists(deleted_path)
         mock_create.assert_called_once_with(
             [remaining_chunk],
-            user_id="test-user-id",
+            user_id=4242,
         )
 
     def test_delete_missing_document_returns_404(self, client, mock_rag_user):
