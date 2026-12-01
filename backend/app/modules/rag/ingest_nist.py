@@ -86,7 +86,10 @@ def ingest_nist_ai_rmf() -> None:
     try:
         if FAISS_INDEX_PATH.exists():
             logger.info("Loading existing FAISS index from %s", FAISS_INDEX_PATH)
-            _verify_index_integrity(str(FAISS_INDEX_PATH))
+            if not _verify_index_integrity(str(FAISS_INDEX_PATH)):
+                raise RuntimeError(
+                    "Existing FAISS index failed its signature check; refusing to load it."
+                )
             vector_store = FAISS.load_local(
                 str(FAISS_INDEX_PATH),
                 embeddings,
