@@ -28,6 +28,35 @@ export const DOC_STATUSES: { value: string; label: string; tone: Tone }[] = [
   { value: 'archived', label: 'Archived', tone: 'neutral' },
 ]
 
+/**
+ * The review moves each status allows, as the backend's
+ * ALLOWED_STATUS_TRANSITIONS has them, with the button text for each.
+ */
+const STATUS_MOVES: Record<string, { to: string; label: string }[]> = {
+  draft: [
+    { to: 'reviewed', label: 'Mark reviewed' },
+    { to: 'archived', label: 'Archive' },
+  ],
+  generated: [
+    { to: 'reviewed', label: 'Mark reviewed' },
+    { to: 'archived', label: 'Archive' },
+  ],
+  reviewed: [
+    { to: 'approved', label: 'Approve' },
+    { to: 'draft', label: 'Back to draft' },
+    { to: 'archived', label: 'Archive' },
+  ],
+  approved: [
+    { to: 'draft', label: 'Back to draft' },
+    { to: 'archived', label: 'Archive' },
+  ],
+  archived: [{ to: 'draft', label: 'Restore to draft' }],
+}
+
+export function statusMoves(status: string): { to: string; label: string }[] {
+  return STATUS_MOVES[status] ?? []
+}
+
 export function humanize(value: string): string {
   const words = value.replace(/_/g, ' ').trim()
   return words.charAt(0).toUpperCase() + words.slice(1)

@@ -24,6 +24,10 @@ interface DocumentEditorProps {
    * resolves to false when that save fails.
    */
   actions?: ReactNode | ((flush: () => Promise<boolean>) => ReactNode)
+  /** Show the text without letting it change, such as for an archived document */
+  readOnly?: boolean
+  /** A line under the toolbar, such as why the document is read-only */
+  notice?: ReactNode
 }
 
 const token = (name: string, alpha = 1) => `rgb(var(--${name}) / ${alpha})`
@@ -97,6 +101,8 @@ export default function DocumentEditor({
   title,
   subtitle,
   actions,
+  readOnly = false,
+  notice,
 }: DocumentEditorProps) {
   const [content, setContent] = useState(initialContent)
   const [showPreview, setShowPreview] = useState(false)
@@ -170,9 +176,10 @@ export default function DocumentEditor({
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+      <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
         {title && (
-          <div className="min-w-0 flex-1 basis-48">
+          // Room on the right for the close button, which sits in the corner on phones
+          <div className="min-w-0 flex-1 basis-48 pr-10 sm:pr-0">
             <h2 className="display truncate text-[1.0625rem] leading-snug">{title}</h2>
             {subtitle && <p className="meta truncate">{subtitle}</p>}
           </div>
@@ -195,7 +202,7 @@ export default function DocumentEditor({
             Preview
           </button>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {saveError ? (
             <span role="alert" className="text-[0.8125rem] text-danger">
               {saveError}
@@ -204,28 +211,36 @@ export default function DocumentEditor({
             isSaving && <span className="meta">Saving…</span>
           )}
           {typeof actions === 'function' ? actions(flush) : actions}
-          <button
-            type="button"
-            onClick={() => handleSave()}
-            disabled={isSaving}
-            className="btn-primary btn-sm"
-          >
-            <Save className="h-4 w-4" aria-hidden="true" />
-            Save
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              disabled={isSaving}
+              className="btn-primary btn-sm"
+            >
+              <Save className="h-4 w-4" aria-hidden="true" />
+              Save
+            </button>
+          )}
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               aria-label="Close editor"
               title="Close"
-              className="btn-icon"
+              className="btn-icon absolute right-2 top-2.5 sm:static"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
         </div>
       </div>
+
+      {notice && (
+        <div role="status" className="border-b border-line bg-surface-2 px-4 py-2.5 text-sm text-ink sm:px-5">
+          {notice}
+        </div>
+      )}
 
       {/* Editor / Preview area */}
       <div className="min-h-0 flex-1 overflow-auto">
@@ -244,6 +259,8 @@ export default function DocumentEditor({
               height="100%"
               theme={EDITOR_THEME}
               extensions={EDITOR_EXTENSIONS}
+              editable={!readOnly}
+              readOnly={readOnly}
               onChange={(value) => setContent(value)}
               className="h-full"
             />
