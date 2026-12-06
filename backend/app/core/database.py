@@ -6,13 +6,23 @@ from sqlalchemy.pool import StaticPool
 from app.core.config import settings
 from app.core.telemetry import DB_QUERY_LATENCY
 
-# SQLite needs check_same_thread=False; PostgreSQL ignores connect_args
-connect_args = {"check_same_thread": False} if settings.DATABASE_URL.startswith("sqlite") else {}
-engine_kwargs = {"connect_args": connect_args}
-if settings.DATABASE_URL in {"sqlite:///:memory:", "sqlite://"}:
-    engine_kwargs["poolclass"] = StaticPool
 
-engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
+def _engine_kwargs(database_url: str) -> dict:
+    """create_engine() options for the configured database."""
+    if database_url.startswith("sqlite"):
+        # SQLite connections are shared across FastAPI's worker threads.
+        kwargs = {"connect_args": {"check_same_thread": False}}
+        if database_url in {"sqlite:///:memory:", "sqlite://"}:
+            kwargs["poolclass"] = StaticPool
+        return kwargs
+    # Hosted PostgreSQL (Neon, for example) suspends after a few idle minutes
+    # and drops open connections. Test each pooled connection before use and
+    # replace ones older than 5 minutes, so the first request after a quiet
+    # spell does not fail.
+    return {"pool_pre_ping": True, "pool_recycle": 300}
+
+
+engine = create_engine(settings.DATABASE_URL, **_engine_kwargs(settings.DATABASE_URL))
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 

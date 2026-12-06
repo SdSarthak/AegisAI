@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -25,6 +26,7 @@ from app.core.security import (
     get_password_hash,
     create_access_token,
     get_current_user,
+    normalize_email,
 )
 from app.core.config import settings
 from app.core.rate_limit import DistributedRateLimiter
@@ -108,7 +110,11 @@ def register(
         )
 
     try:
-        existing_user = db.query(User).filter(User.email == user_data.email).first()
+        # user_data.email is already lowercase; lower() the column too so
+        # accounts saved before emails were normalised still count.
+        existing_user = (
+            db.query(User).filter(func.lower(User.email) == user_data.email).first()
+        )
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -161,7 +167,8 @@ def login(
 ):
     """Authenticate a user and return an access token."""
     client_ip = _get_request_ip(request)
-    login_key = f"auth:login:{form_data.username.lower()}:{client_ip}"
+    email = normalize_email(form_data.username)
+    login_key = f"auth:login:{email}:{client_ip}"
     limited, retry_after = auth_login_rate_limiter.check_and_consume(
         key=login_key,
         limit=_AUTH_LOGIN_RATE_LIMIT_REQUESTS,
@@ -178,7 +185,7 @@ def login(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = db.query(User).filter(func.lower(User.email) == email).first()
 
     # Always run a constant-time bcrypt comparison regardless of whether the
     # user exists.  Without this, an attacker can distinguish "user not found"
@@ -360,7 +367,8 @@ oauth.register(
 
 def _get_or_create_oauth_user(db: Session, email: str, full_name: str, provider: str, oauth_id: str, avatar_url: str) -> User:
     """Find existing user by email or create a new OAuth user."""
-    user = db.query(User).filter(User.email == email).first()
+    email = normalize_email(email)
+    user = db.query(User).filter(func.lower(User.email) == email).first()
     if user:
         user.oauth_provider = provider
         user.oauth_id = oauth_id

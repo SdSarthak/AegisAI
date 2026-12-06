@@ -3,7 +3,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime
 from app.models.user import SubscriptionTier
 
-from app.core.security import validate_password_strength
+from app.core.security import normalize_email, validate_password_strength
 
 
 class UserCreate(BaseModel):
@@ -11,6 +11,11 @@ class UserCreate(BaseModel):
     password: str = Field(..., max_length=128)
     full_name: Optional[str] = Field(None, max_length=100)
     company_name: Optional[str] = Field(None, max_length=100)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email_address(cls, v):
+        return normalize_email(v) if isinstance(v, str) else v
 
     @field_validator("password")
     @classmethod
@@ -22,6 +27,11 @@ class UserCreate(BaseModel):
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email_address(cls, v):
+        return normalize_email(v) if isinstance(v, str) else v
 
 
 class UserResponse(BaseModel):

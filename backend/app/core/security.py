@@ -45,6 +45,16 @@ def validate_password_strength(password: str) -> str:
     return password
 
 
+def normalize_email(email: str) -> str:
+    """Canonical form of an email address: no surrounding spaces, lowercase.
+
+    Accounts are stored and looked up in this form, so signing in works
+    however the address is capitalised (phone keyboards often capitalise
+    the first letter).
+    """
+    return email.strip().lower()
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a plain password against its hashed version."""
     if len(plain_password.encode("utf-8")) > 72:
