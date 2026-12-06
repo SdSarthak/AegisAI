@@ -19,6 +19,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Databases set up by the app's create_all() may have the table already
+    if sa.inspect(op.get_bind()).has_table('guard_settings'):
+        return
     op.create_table(
         'guard_settings',
         sa.Column('user_id', sa.Integer(), nullable=False),
@@ -28,7 +31,6 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(), nullable=False),
         sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('user_id'),
-        if_not_exists=True
     )
 
 
