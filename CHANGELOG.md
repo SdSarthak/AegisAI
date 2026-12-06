@@ -27,6 +27,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
 
 ### Fixed
+- `/api/v1/analytics/compliance-timeline` now validates the `days` query parameter (1-365) to prevent invalid ranges.
 - Every RAG query failed with "LangChain RetrievalQA is unavailable in this environment". `langchain.chains` exports `RetrievalQA` lazily, so the fallback shim was installed before the real class loaded and shadowed it.
 - The Groq examples used `llama-3.3-70b-versatile`, which Groq has retired. They now use `openai/gpt-oss-20b`.
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
