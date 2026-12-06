@@ -360,19 +360,6 @@ With Ollama: `ollama pull nomic-embed-text` then set your embedding model in `.e
  
 ---
  
-## Evaluation dataset
- 
-`backend/data/regulatory_qa.csv` contains 75 question-answer pairs covering EU AI Act, GDPR, and ISO 42001. Use this dataset to evaluate retrieval quality after ingesting regulatory documents:
- 
-```bash
-# Example: measure answer accuracy against the QA dataset
-python scripts/evaluate_rag.py --dataset data/regulatory_qa.csv
-```
- 
-(Evaluation script is a contributor opportunity — see issue tracker.)
- 
----
- 
 ## Contributing
  
 **Good first issue:**
@@ -383,7 +370,6 @@ python scripts/evaluate_rag.py --dataset data/regulatory_qa.csv
 - Add source citation with article/paragraph reference to responses
 - Add question history per user
 - Add streaming SSE responses
-- Write RAG evaluation script using `regulatory_qa.csv`
 - Integrate MLflow tracking
 **Advanced:**
 - Fine-tune an open-source regulatory model (Mistral/Llama) for better QA quality

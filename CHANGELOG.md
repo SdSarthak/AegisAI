@@ -10,6 +10,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `EMBEDDING_PROVIDER=huggingface` runs a sentence-transformers model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend. RAG then works without Ollama or a paid embeddings API.
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
 
+### Removed
+- Unused files: `backend/test_dummy.py`, three badge SVGs left from a local run, the first browser extension (`backend/extension/`, replaced by `backend/aegis-extension/`), `backend/download_model.py`, `infra/Dockerfile.rag`, `mcp/VERIFICATION.md`, `mcp/test_implementation.py`, the unrouted `Onboarding` page and the unused NIST RMF profile template.
+- `backend/data/regulatory_qa.csv` and the committed `backend/data/regulatory_docs/` files, which nothing loaded. The folder stays gitignored as the place for your own PDFs.
+- `ingest_nist.py` and `scripts/generate_adversarial.py`, one-off scripts.
+- The `guard-scan` workflow and its `scan_prompts.py`/`print_scan_comment.py` scripts. They only ran on a `.prompts/` folder this repo does not have.
+- The `pytest.yml` workflow, which ran the same suite as `ci.yml`.
+- Duplicate tests, merged into `test_eu_ai_act.py` and `test_request_id.py`, and a test that grepped frontend source.
+- Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod`, `clsx` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
+
 ### Fixed
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
 

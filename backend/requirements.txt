@@ -21,9 +21,6 @@ email-validator==2.1.0
 python-dotenv==1.0.0
 PyYAML==6.0.1
 
-# ── Payments (Stripe) ─────────────────────────────────────────────────────────
-stripe==7.12.0
-
 # ── Document Generation ───────────────────────────────────────────────────────
 reportlab==4.0.8
 
@@ -55,8 +52,6 @@ redis==5.0.8
 
 # ── Observability ─────────────────────────────────────────────────────────────
 python-json-logger==2.0.7
-opentelemetry-api==1.22.0
-opentelemetry-sdk==1.22.0
 
 prometheus-fastapi-instrumentator==6.1.0
 
