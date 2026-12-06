@@ -31,7 +31,7 @@ router = APIRouter()
 @router.get("/compliance-timeline", response_model=ComplianceTimelineResponse)
 def get_compliance_timeline(
     system_id: int,
-    days: int = 30,
+    days: int = Query(30, ge=1, le=365, description="Number of days of history to return"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
