@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://aegisai-api-prod.onrender.com/api/$1" },
+    { "source": "/api/:path(.*)", "destination": "https://aegisai-api-prod.onrender.com/api/:path" },
     { "source": "/health", "destination": "https://aegisai-api-prod.onrender.com/health" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
