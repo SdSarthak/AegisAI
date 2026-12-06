@@ -34,6 +34,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The analytics risk tier chart was always empty because it called the API without the sign-in token.
 - Times the API sends in UTC without an offset were read as local time, so a notification from 12 minutes ago could say "5 hours ago".
 - The sign-in page showed the password field twice.
+- On the hosted site, the AI systems and documents lists failed with "response was empty or invalid", and adding an AI system failed too. Vercel's `/api/:path*` rewrite does not match paths that end in a slash such as `/api/v1/ai-systems/`, so they were served `index.html` instead of reaching the API. The rewrite now uses `/api/:path(.*)`.
 
 ## [0.2.0] — 2026-12-01
 
