@@ -9,6 +9,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Free hosted deployment ([docs/deployment.md](docs/deployment.md)): `.github/workflows/deploy-backend.yml` deploys `main`, `staging` and `prod` to their own Hugging Face Space (dev, staging, production), with Neon Postgres and Groq.
 - `EMBEDDING_PROVIDER=huggingface` runs a sentence-transformers model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend. RAG then works without Ollama or a paid embeddings API.
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
+- A new design for every page, in light and dark themes, and a product website at `/` for signed-out visitors: a quick risk check, how it works, how data is handled, FAQ and pricing. Shared components live in `frontend/src/components/ui`, and `npm run check:design` finds leftover old style classes.
+
+### Changed
+- Signed-in pages load on demand, so the website and sign-in pages download 110 KB of script instead of 487 KB (gzipped).
+- The risk assessment starts with the Article 5 prohibited practices and preselects nothing. A prohibited result lists next steps instead of a single checkbox.
 
 ### Removed
 - Unused files: `backend/test_dummy.py`, three badge SVGs left from a local run, the first browser extension (`backend/extension/`, replaced by `backend/aegis-extension/`), `backend/download_model.py`, `infra/Dockerfile.rag`, `mcp/VERIFICATION.md`, `mcp/test_implementation.py`, the unrouted `Onboarding` page and the unused NIST RMF profile template.
@@ -17,10 +22,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The `guard-scan` workflow and its `scan_prompts.py`/`print_scan_comment.py` scripts. They only ran on a `.prompts/` folder this repo does not have.
 - The `pytest.yml` workflow, which ran the same suite as `ci.yml`.
 - Duplicate tests, merged into `test_eu_ai_act.py` and `test_request_id.py`, and a test that grepped frontend source.
-- Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod`, `clsx` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
+- Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
 
 ### Fixed
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
+- AI systems: the Edit button did nothing, and pages after the first showed the first page again.
+- The analytics risk tier chart was always empty because it called the API without the sign-in token.
+- Times the API sends in UTC without an offset were read as local time, so a notification from 12 minutes ago could say "5 hours ago".
+- The sign-in page showed the password field twice.
 
 ## [0.2.0] — 2026-12-01
 

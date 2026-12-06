@@ -1,58 +1,48 @@
-import { useQuery } from "@tanstack/react-query";
-import { checkHealth } from "../services/api";
+import { useQuery } from '@tanstack/react-query'
+import clsx from 'clsx'
+import { checkHealth } from '../services/api'
 
-export default function BackendStatus() {
+/**
+ * Backend health. `sidebar` renders light text for the navy sidebar;
+ * `inline` renders on the canvas.
+ */
+export default function BackendStatus({ variant = 'inline' }: { variant?: 'inline' | 'sidebar' }) {
   const { data, isError, isLoading } = useQuery({
-    queryKey: ["backend-health"],
+    queryKey: ['backend-health'],
     queryFn: checkHealth,
     staleTime: 30_000,
     refetchInterval: 60_000,
     retry: 1,
-  });
+  })
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-gray-400">
-        <span className="h-2.5 w-2.5 rounded-full bg-gray-400 animate-pulse" />
-        Checking backend…
-      </div>
-    );
+  let dot = 'bg-line-strong'
+  let text = 'Checking the API'
+  if (!isLoading) {
+    if (isError) {
+      dot = 'bg-danger'
+      text = 'API unreachable'
+    } else if (data?.status === 'healthy' && data?.database !== 'disconnected') {
+      dot = 'bg-ok'
+      text = 'API healthy'
+    } else if (data?.database === 'disconnected') {
+      dot = 'bg-danger'
+      text = 'Database disconnected'
+    } else {
+      dot = 'bg-warn'
+      text = 'API degraded'
+    }
   }
-
-  if (isError) {
-    return (
-      <div className="flex items-center gap-2 text-sm text-red-500">
-        <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-        Backend Unreachable
-      </div>
-    );
-  }
-
-  const isHealthy = data?.status === "healthy";
-  const dbOk = data?.database === "connected";
 
   return (
-    <div className="flex items-center gap-3 text-sm">
-      <div className="flex items-center gap-1.5">
-        <span
-          className={`h-2.5 w-2.5 rounded-full ${
-            isHealthy ? "bg-green-500" : "bg-yellow-400"
-          }`}
-        />
-        <span className={isHealthy ? "text-green-600" : "text-yellow-500"}>
-          {isHealthy ? "Backend Healthy" : "Backend Degraded"}
-        </span>
-      </div>
-
-      {!dbOk && (
-        <div className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-red-500" />
-          <span className="text-red-500 text-xs">DB Disconnected</span>
-        </div>
+    <span
+      role="status"
+      className={clsx(
+        'inline-flex items-center gap-2 text-[13px]',
+        variant === 'sidebar' ? 'text-sidebar-muted' : 'text-muted',
       )}
-    </div>
-  );
+    >
+      <span aria-hidden="true" className={clsx('h-[7px] w-[7px] flex-none rounded-full', dot, isLoading && 'animate-pulse')} />
+      {text}
+    </span>
+  )
 }
-
-
-

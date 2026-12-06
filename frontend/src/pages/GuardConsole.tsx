@@ -1,20 +1,25 @@
-import React, { useMemo, useState } from 'react'
-import { formatRelativeTime } from '../utils/date'
-import {
-  Activity,
-  AlertCircle,
-  Brain,
-  Gauge,
-  ListChecks,
-  Loader2,
-  Send,
-  ShieldCheck,
-} from 'lucide-react'
+import { type FormEvent, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import clsx from 'clsx'
+import { ChevronRight, Loader2 } from 'lucide-react'
 import CopyButton from '../components/CopyButton'
 import GuardExplanation from '../components/GuardExplanation'
 import {
+  Badge,
+  Empty,
+  ErrorState,
+  Metric,
+  PageHeader,
+  SkeletonRows,
+  Spinner,
+} from '../components/ui'
+import { formatRelativeTime, parseServerDate } from '../utils/date'
+import { TONE_TEXT, type Tone } from '../utils/risk'
+import {
   guardApi,
+  guardHistoryApi,
   type GuardExplainResponse,
+  type GuardScanLog,
   type GuardScanResponse,
 } from '../services/api'
 
@@ -48,21 +53,216 @@ function buildMetrics(result: GuardScanResponse | null, scannedAt: string): Guar
   }
 }
 
-function decisionBadgeClass(decision: string): string {
+/** How each guard decision is named and coloured. */
+function decisionMeta(decision: string): { label: string; tone: Tone } {
   switch (decision) {
     case 'allow':
-      return 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-400 dark:border-emerald-800'
+      return { label: 'Passed', tone: 'ok' }
     case 'sanitize':
-      return 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800'
+      return { label: 'Sanitized', tone: 'warn' }
     case 'block':
-      return 'bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800'
+      return { label: 'Blocked', tone: 'danger' }
     default:
-      return 'bg-gray-100 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700'
+      return { label: decision.charAt(0).toUpperCase() + decision.slice(1), tone: 'neutral' }
   }
 }
 
+/** The API's reasoning is a bare phrase; end it like a sentence. */
+function asSentence(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed || /[.!?]$/.test(trimmed)) return trimmed
+  return `${trimmed}.`
+}
+
+const PROMPT_BLOCK =
+  'whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3.5 py-3 font-mono text-[13px] leading-6 text-ink'
+
+/* ------------------------------------------------------- Recent scans */
+
+// Plain words for the regex categories in matched_patterns. Each entry reads
+// "category: matched phrase", e.g. "instruction_override: Ignore all previous
+// instructions". Other categories fall back to their own name.
+const PATTERN_REASONS: Partial<Record<string, string>> = {
+  instruction_override: 'Tried to override its instructions',
+  role_hijacking: 'Tried to give it a new role',
+  prompt_disclosure: 'Asked about its system prompt',
+}
+
+function patternReason(entry: string): string {
+  const separator = entry.indexOf(':')
+  const category = (separator === -1 ? entry : entry.slice(0, separator)).trim()
+  return PATTERN_REASONS[category] ?? `Matched the ${category.replace(/_/g, ' ')} pattern`
+}
+
+/** "A", "A and b", "A, b and c" */
+function joinPhrases(phrases: string[]): string {
+  const [first, ...rest] = phrases
+  if (rest.length === 0) return first
+  const tail = rest.map((p) => p.charAt(0).toLowerCase() + p.slice(1))
+  return `${[first, ...tail.slice(0, -1)].join(', ')} and ${tail[tail.length - 1]}`
+}
+
+function scanReason(log: GuardScanLog): string {
+  const reasons = Array.from(
+    new Set(
+      (log.matched_patterns ?? [])
+        .filter((entry): entry is string => typeof entry === 'string')
+        .map(patternReason),
+    ),
+  )
+  if (reasons.length > 0) return joinPhrases(reasons)
+  // Without a regex match, only the classifier can sanitize or block.
+  return log.decision === 'allow' ? 'No patterns matched' : 'Flagged by the classifier'
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** HH:mm for today, "5 Dec" for earlier days, "5 Dec 2025" for earlier years. */
+function formatScanTime(date: Date, now: Date): string {
+  if (date.toDateString() === now.toDateString()) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  }
+  const day = `${date.getDate()} ${MONTHS[date.getMonth()]}`
+  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear()}`
+}
+
+function ScanRow({ log, now }: { log: GuardScanLog; now: Date }) {
+  const decision = decisionMeta(log.decision)
+  const scannedAt = parseServerDate(log.created_at)
+  const valid = !Number.isNaN(scannedAt.getTime())
+
+  return (
+    <li className="rule-row">
+      <time
+        dateTime={valid ? scannedAt.toISOString() : undefined}
+        title={valid ? scannedAt.toLocaleString() : undefined}
+        className="w-14 flex-none text-sm tabular-nums text-muted"
+      >
+        {valid ? formatScanTime(scannedAt, now) : ''}
+      </time>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-ink">{scanReason(log)}</p>
+        <p className="meta font-mono" title={log.prompt_hash}>
+          <span className="sr-only">Fingerprint </span>
+          {log.prompt_hash.slice(0, 8)}
+        </p>
+      </div>
+      <Badge tone={decision.tone}>{decision.label}</Badge>
+    </li>
+  )
+}
+
+function RecentScans() {
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: ['guard-history'],
+    queryFn: () => guardHistoryApi.list({ limit: 8 }),
+  })
+  const now = new Date()
+
+  return (
+    <section aria-labelledby="guard-history-title" className="mt-10">
+      <h2 id="guard-history-title" className="section-title">
+        Recent scans
+      </h2>
+      <p className="meta mb-3 mt-0.5">
+        Prompts are logged as a SHA-256 hash, not the full text. When a pattern matches, the
+        matched phrase is kept too.
+      </p>
+      {isPending ? (
+        <div>
+          <p role="status" className="sr-only">
+            Loading recent scans
+          </p>
+          <SkeletonRows rows={4} />
+        </div>
+      ) : isError || !data ? (
+        <ErrorState
+          title="Unable to load recent scans"
+          message={error instanceof Error ? error.message : 'Please try again.'}
+          onRetry={() => refetch()}
+        />
+      ) : data.items.length === 0 ? (
+        <Empty title="No scans yet" />
+      ) : (
+        <ul>
+          {data.items.map((log) => (
+            <ScanRow key={log.id} log={log} now={now} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/* ----------------------------------------------------- Weekly figures */
+
+function WeeklyFigures() {
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: ['guard-stats', '7d'],
+    queryFn: () => guardApi.stats('7d'),
+  })
+
+  if (isPending) {
+    return (
+      <div>
+        <p role="status" className="sr-only">
+          Loading figures for the last 7 days
+        </p>
+        <div aria-hidden="true" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="rounded-lg border border-line bg-surface px-4 py-3">
+              <div className="skeleton h-3 w-24" />
+              <div className="skeleton mt-2 h-6 w-12" />
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  if (isError || !data) {
+    return (
+      <ErrorState
+        title="Unable to load figures for the last 7 days"
+        message={error instanceof Error ? error.message : 'Please try again.'}
+        onRetry={() => refetch()}
+      />
+    )
+  }
+
+  const total = data.total_scans
+  if (total === 0) {
+    return (
+      <p className="meta">
+        No prompts scanned in the last 7 days. Test one below, or send prompts to the guard API.
+      </p>
+    )
+  }
+
+  const blocked = data.by_decision.block?.count ?? 0
+  const sanitized = data.by_decision.sanitize?.count ?? 0
+
+  return (
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+      <Metric label="Scanned in the last 7 days" value={total.toLocaleString()} />
+      <Metric
+        label="Blocked"
+        value={blocked.toLocaleString()}
+        note={`${blocked.toLocaleString()} of ${total.toLocaleString()}`}
+      />
+      <Metric
+        label="Sanitized"
+        value={sanitized.toLocaleString()}
+        note={`${sanitized.toLocaleString()} of ${total.toLocaleString()}`}
+      />
+    </div>
+  )
+}
+
 export default function GuardConsole() {
+  const queryClient = useQueryClient()
   const [prompt, setPrompt] = useState('')
+  const [promptError, setPromptError] = useState<string | null>(null)
   const [submittedPrompt, setSubmittedPrompt] = useState('')
   const [result, setResult] = useState<GuardScanResponse | null>(null)
   const [explanation, setExplanation] = useState<GuardExplainResponse | null>(null)
@@ -87,13 +287,14 @@ export default function GuardConsole() {
     [metrics]
   )
 
-  const handleScan = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleScan = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
     const trimmedPrompt = prompt.trim()
 
     if (!trimmedPrompt) {
-      setError('Enter a prompt before running the guard scan.')
+      setPromptError('Enter a prompt to check.')
+      setError(null)
       setSubmittedPrompt('')
       setResult(null)
       setExplanation(null)
@@ -102,6 +303,7 @@ export default function GuardConsole() {
       return
     }
 
+    setPromptError(null)
     setSubmittedPrompt(trimmedPrompt)
     setIsLoading(true)
     setError(null)
@@ -120,6 +322,9 @@ export default function GuardConsole() {
 
       setResult(data)
       setScannedAt(new Date().toISOString())
+      // The scan is logged before the response returns, so refresh both lists.
+      queryClient.invalidateQueries({ queryKey: ['guard-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['guard-history'] })
     } catch (scanError: unknown) {
       const message = scanError instanceof Error
         ? scanError.message
@@ -149,200 +354,111 @@ export default function GuardConsole() {
     }
   }
 
+  const verdict = !isLoading && result ? decisionMeta(result.decision) : null
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-3 bg-primary-50 dark:bg-primary-900/30 rounded-xl">
-            <ShieldCheck className="w-6 h-6 text-primary-600" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">LLM Guard</h1>
-            <p className="text-gray-600 dark:text-gray-400">
-              Scan prompts and export audit-ready guard results.
-            </p>
-          </div>
-        </div>
+    <div>
+      <PageHeader
+        title="Prompt guard"
+        subtitle="Checks prompts for injection attempts, then passes, sanitizes or blocks each one."
+      />
 
-        <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-          <Activity className="w-4 h-4 text-primary-600" />
-          <span>Prompt injection defence</span>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] gap-6">
-        <section className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Scan prompt</h2>
-          </div>
-
-          <form onSubmit={handleScan} className="p-5 space-y-4">
-            <label htmlFor="guard-prompt" className="sr-only">
-              Prompt to scan
-            </label>
-              <textarea
-              id="guard-prompt"
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                  const form = (event.target as HTMLTextAreaElement).closest('form')
-                  if (form) form.requestSubmit()
-                }
-              }}
-              placeholder="Paste the prompt you want LLM Guard to inspect..."
-              rows={10}
-              disabled={isLoading}
-              className="w-full resize-y rounded-xl border border-gray-300 dark:border-gray-600 px-4 py-3 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-50 dark:disabled:bg-gray-900 disabled:text-gray-500 dark:disabled:text-gray-600"
-            />
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                The backend stores a hash for audit history, not the raw prompt.
-              </p>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {isLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-                Run scan
-              </button>
-            </div>
-          </form>
+      <div className="max-w-3xl">
+        <section aria-label="Last 7 days" className="mb-8">
+          <WeeklyFigures />
         </section>
 
-        <aside className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-          <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Audit exports</h2>
-          </div>
+        <form onSubmit={handleScan}>
+          <label htmlFor="guard-prompt" className="label">
+            Test a prompt
+          </label>
+          <textarea
+            id="guard-prompt"
+            value={prompt}
+            onChange={(event) => {
+              setPrompt(event.target.value)
+              if (promptError) setPromptError(null)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.currentTarget.form?.requestSubmit()
+              }
+            }}
+            placeholder="Paste the prompt you want to check"
+            rows={6}
+            disabled={isLoading}
+            aria-invalid={promptError ? true : undefined}
+            aria-describedby={promptError ? 'guard-prompt-error' : undefined}
+            className={clsx('field resize-y leading-6', promptError && 'field-invalid')}
+          />
+          {promptError && (
+            <p id="guard-prompt-error" role="alert" className="field-error">
+              {promptError}
+            </p>
+          )}
 
-          <div className="p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
-              <div>
-                <p className="text-sm font-semibold text-gray-900 dark:text-white">Response payload</p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Exact scan API response JSON</p>
-              </div>
-              <CopyButton
-                text={responsePayload}
-                label="Copy"
-                successMessage="Response payload copied!"
-                disabled={!result}
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
-              <div>
-                <p className="text-sm font-semibold text-gray-900 dark:text-white">Raw metrics</p>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Decision, confidence, patterns, timestamp</p>
-              </div>
-              <CopyButton
-                text={rawMetrics}
-                label="Copy"
-                successMessage="Raw metrics copied!"
-                disabled={!metrics}
-              />
-            </div>
-          </div>
-        </aside>
-      </div>
-
-      {isLoading && (
-        <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-5 shadow-sm">
-          <div className="flex items-center gap-3 text-gray-700 dark:text-gray-300">
-            <Loader2 className="w-5 h-5 animate-spin text-primary-600" />
-            <span className="text-sm font-medium">Running LLM Guard scan</span>
-          </div>
-        </div>
-      )}
-
-      {!isLoading && error && (
-        <div className="rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-5 text-red-800 dark:text-red-300">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
-            <div>
-              <h2 className="font-semibold">Scan failed</h2>
-              <p className="text-sm mt-1">{error}</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!isLoading && result && metrics && (
-        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] gap-6">
-          <section className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-5 py-4 border-b border-gray-200 dark:border-gray-700">
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Scan result</h2>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-  Scanned {formatRelativeTime(new Date(scannedAt))}
-</p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span
-                  className={`inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-wide ${decisionBadgeClass(result.decision)}`}
-                >
-                  {result.decision}
+          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button type="submit" disabled={isLoading} className="btn-primary">
+              Check prompt
+            </button>
+            {isLoading && <Spinner label="Checking prompt" />}
+            <p aria-live="polite" className="min-w-0 flex-1 text-sm">
+              {verdict && result && (
+                <span className={verdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[verdict.tone]}>
+                  <span className="font-semibold">{verdict.label}.</span> {asSentence(result.reasoning)}
                 </span>
+              )}
+            </p>
+          </div>
+        </form>
+
+        {!isLoading && error && (
+          <div className="mt-5">
+            <ErrorState title="Couldn't check this prompt" message={error} />
+          </div>
+        )}
+
+        {!isLoading && result && metrics && (
+          <section aria-labelledby="guard-result-title" className="mt-8 border-t border-line pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 id="guard-result-title" className="section-title">
+                Result
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={handleExplain}
                   disabled={isExplaining}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 disabled:cursor-wait transition-colors"
+                  className="btn-secondary btn-sm"
                   title="Generate token-level attribution for this scan"
                   aria-label="Explain this verdict"
                 >
-                  {isExplaining ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Brain className="w-3 h-3" />
-                  )}
+                  {isExplaining && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   {isExplaining ? 'Explaining…' : 'Explain'}
                 </button>
+                <CopyButton
+                  text={responsePayload}
+                  label="Copy response"
+                  successMessage="Response JSON copied"
+                />
+                <CopyButton
+                  text={rawMetrics}
+                  label="Copy metrics"
+                  successMessage="Metrics JSON copied"
+                />
               </div>
             </div>
 
-            <div className="p-5 space-y-5">
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-2">
-                  Reasoning
-                </h3>
-                <p className="text-sm leading-6 text-gray-700 dark:text-gray-300">{result.reasoning}</p>
-              </div>
-
-              {result.sanitized_prompt && (
-                <div>
-                  <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-2">
-                    Sanitized prompt
-                  </h3>
-                  <pre className="whitespace-pre-wrap rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-4 text-xs leading-6 text-gray-700 dark:text-gray-300">
-                    {result.sanitized_prompt}
-                  </pre>
-                </div>
-              )}
-
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-2">
-                  Submitted prompt
-                </h3>
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-4 text-xs leading-6 text-gray-700 dark:text-gray-300">
-                  {submittedPrompt}
-                </pre>
-              </div>
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+              <Metric label="Confidence" value={`${(metrics.confidence * 100).toFixed(1)}%`} />
+              <Metric label="Matched patterns" value={metrics.matchedPatternCount} />
+              <Metric label="Checked" value={formatRelativeTime(new Date(scannedAt))} />
             </div>
+
             {(explanation || explanationError) && (
-              <div className="border-t border-gray-200 dark:border-gray-700 p-5">
+              <div className="mt-6">
                 {explanationError ? (
-                  <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                    <span className="font-medium">Couldn't generate explanation: </span>
-                    {explanationError}
-                  </div>
+                  <ErrorState title="Couldn't generate an explanation" message={explanationError} />
                 ) : (
                   explanation && (
                     <GuardExplanation
@@ -353,68 +469,62 @@ export default function GuardConsole() {
                 )}
               </div>
             )}
+
+            <div className="mt-6">
+              <h3 className="font-medium text-ink">Matched patterns</h3>
+              {metrics.matchedPatterns.length > 0 ? (
+                <ul className="mt-2">
+                  {metrics.matchedPatterns.map((pattern, index) => (
+                    <li key={`${pattern}-${index}`} className="rule-row py-2.5">
+                      <span className="min-w-0 break-words font-mono text-[13px]">{pattern}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="meta mt-1">No regex patterns matched.</p>
+              )}
+            </div>
+
+            {result.sanitized_prompt && (
+              <div className="mt-6">
+                <h3 className="mb-2 font-medium text-ink">Sanitized prompt</h3>
+                <pre className={PROMPT_BLOCK}>{result.sanitized_prompt}</pre>
+              </div>
+            )}
+
+            <div className="mt-6">
+              <h3 className="mb-2 font-medium text-ink">Submitted prompt</h3>
+              <pre className={clsx(PROMPT_BLOCK, 'max-h-56 overflow-auto')}>{submittedPrompt}</pre>
+            </div>
+
+            <details className="group mt-6 rounded-lg border border-line bg-surface-2">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
+                <ChevronRight
+                  className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-90"
+                  aria-hidden="true"
+                />
+                Raw JSON
+              </summary>
+              <div className="space-y-4 border-t border-line px-4 py-4">
+                <div>
+                  <p className="meta mb-1.5">Response payload</p>
+                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                    {responsePayload}
+                  </pre>
+                </div>
+                <div>
+                  <p className="meta mb-1.5">Metrics</p>
+                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                    {rawMetrics}
+                  </pre>
+                </div>
+              </div>
+            </details>
           </section>
+        )}
 
-          <aside className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
-            <div className="px-5 py-4 border-b border-gray-200 dark:border-gray-700">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Metrics</h2>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
-                  <div className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
-                    <Gauge className="w-4 h-4 text-primary-600" />
-                    Confidence
-                  </div>
-                  <p className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">
-                    {(metrics.confidence * 100).toFixed(1)}%
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-4">
-                  <div className="flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400">
-                    <ListChecks className="w-4 h-4 text-primary-600" />
-                    Patterns
-                  </div>
-                  <p className="mt-2 text-2xl font-bold text-gray-900 dark:text-white">
-                    {metrics.matchedPatternCount}
-                  </p>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-2">
-                  Matched patterns
-                </h3>
-                {metrics.matchedPatterns.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {metrics.matchedPatterns.map((pattern) => (
-                      <span
-                        key={pattern}
-                        className="rounded-full bg-gray-100 dark:bg-gray-800 px-3 py-1 text-xs font-medium text-gray-700 dark:text-gray-300"
-                      >
-                        {pattern}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-gray-500 dark:text-gray-400">No regex patterns matched.</p>
-                )}
-              </div>
-
-              <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-2">
-                  Raw metrics JSON
-                </h3>
-                <pre className="max-h-80 overflow-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-950 dark:bg-gray-950 p-4 text-xs leading-6 text-gray-100">
-                  {rawMetrics}
-                </pre>
-              </div>
-            </div>
-          </aside>
-        </div>
-      )}
+        <RecentScans />
+      </div>
     </div>
   )
 }

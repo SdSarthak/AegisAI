@@ -1,8 +1,20 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useId, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Clock, X } from 'lucide-react'
+import {
+  Bell,
+  CalendarClock,
+  ClipboardCheck,
+  FileCheck2,
+  ShieldX,
+  TrendingDown,
+  X,
+  type LucideIcon,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
+import clsx from 'clsx'
 import { notificationsApi } from '../services/api'
+import { formatRelativeTime, parseServerDate } from '../utils/date'
+import { TONE_TEXT, type Tone } from '../utils/risk'
 
 interface NotificationPreview {
   id: number
@@ -10,47 +22,32 @@ interface NotificationPreview {
   title: string
   message: string
   is_read: boolean
-  created_at: string               // ISO‑8601 date string
+  created_at: string // ISO-8601 date string
 }
 
-
-/** Relative‑time formatter (e.g. "5m ago", "2h ago"). */
-function timeAgo(isoDate: string): string {
-  const seconds = Math.floor(
-    (Date.now() - new Date(isoDate).getTime()) / 1000,
-  )
-  if (seconds < 60) return 'just now'
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  return `${days}d ago`
+interface TypeMeta {
+  icon: LucideIcon
+  tone: Tone
+  label: string
 }
 
-/** Accent colour for the notification type stripe. */
-function typeColor(notificationType: string): string {
-  switch (notificationType) {
-    case 'guard_block':
-    case 'compliance_drift':
-      return 'bg-red-500'
-    case 'document_generated':
-      return 'bg-green-500'
-    case 'system_classified':
-      return 'bg-purple-500'
-    case 'reassessment_due':
-      return 'bg-amber-500'
-    default:
-      return 'bg-primary-500'
-  }
+/** Icon, colour and name for each notification type. Same mapping as pages/Notifications. */
+const TYPE_META: Partial<Record<string, TypeMeta>> = {
+  guard_block: { icon: ShieldX, tone: 'danger', label: 'Prompt guard' },
+  compliance_drift: { icon: TrendingDown, tone: 'danger', label: 'Compliance drift' },
+  reassessment_due: { icon: CalendarClock, tone: 'warn', label: 'Review due' },
+  document_generated: { icon: FileCheck2, tone: 'ok', label: 'Document' },
+  system_classified: { icon: ClipboardCheck, tone: 'brand', label: 'Assessment' },
 }
 
-
+const OTHER_TYPE: TypeMeta = { icon: Bell, tone: 'neutral', label: 'Notification' }
 
 export default function NotificationBell() {
   const [isOpen, setIsOpen] = useState(false)
 
   const wrapperRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
 
   // Live data via useQuery
   const queryClient = useQueryClient()
@@ -59,7 +56,7 @@ export default function NotificationBell() {
     queryFn: async () => {
       const result = await notificationsApi.list(true)
       return Array.isArray(result) ? result : (result?.items ?? [])
-     },
+    },
     refetchInterval: 60_000,
   })
 
@@ -78,10 +75,7 @@ export default function NotificationBell() {
   // Close dropdown on click outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (
-        wrapperRef.current &&
-        !wrapperRef.current.contains(event.target as Node)
-      ) {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
         setIsOpen(false)
       }
     }
@@ -94,10 +88,14 @@ export default function NotificationBell() {
     }
   }, [isOpen])
 
-  // Close dropdown on Escape key
+  // Close dropdown on Escape key, and hand focus back to the bell if it was inside
   useEffect(() => {
     function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') setIsOpen(false)
+      if (e.key !== 'Escape') return
+      if (wrapperRef.current?.contains(document.activeElement)) {
+        triggerRef.current?.focus()
+      }
+      setIsOpen(false)
     }
     if (isOpen) {
       document.addEventListener('keydown', handleEscape)
@@ -107,130 +105,102 @@ export default function NotificationBell() {
     }
   }, [isOpen])
 
-
-
   return (
     <div ref={wrapperRef} className="relative">
-
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="relative p-2 text-gray-500 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition-colors focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2"
+        className="btn-icon relative"
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
         aria-expanded={isOpen}
         aria-haspopup="true"
+        aria-controls={panelId}
       >
-        <Bell className="w-5 h-5" />
-
-        {/* Unread badge — caps at 9+ */}
+        <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
         {unreadCount > 0 && (
           <span
-            className={`absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-[10px] font-bold text-white bg-red-500 rounded-full ring-2 ring-white ${
-              !isOpen ? 'animate-pulse' : ''
-            }`}
-          >
-            {unreadCount > 9 ? '9+' : unreadCount}
-          </span>
+            aria-hidden="true"
+            className="absolute right-2 top-2 h-2 w-2 rounded-full bg-danger ring-2 ring-canvas"
+          />
         )}
       </button>
 
-      {/* Dropdown panel */}
+      {/* Dropdown panel. Hidden with visibility so closed items leave the tab order. */}
       <div
-        className={`absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xl z-50 transition-all duration-200 ease-out origin-top-right ${
-          isOpen
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 -translate-y-2 pointer-events-none'
-        }`}
+        id={panelId}
         role="menu"
         aria-label="Notifications panel"
+        className={clsx(
+          'z-50 overflow-hidden rounded-lg border border-line bg-surface shadow-lg',
+          'fixed inset-x-3 top-[3.75rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-96',
+          'transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none',
+          isOpen ? 'visible translate-y-0 opacity-100' : 'pointer-events-none invisible -translate-y-1 opacity-0',
+        )}
       >
-
-        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-700">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-              Notifications
-            </h3>
-            {unreadCount > 0 && (
-              <span className="inline-flex items-center justify-center px-2 py-0.5 text-[11px] font-medium text-primary-700 bg-primary-50 rounded-full">
-                {unreadCount} new
-              </span>
-            )}
-          </div>
+        <div className="flex items-center justify-between gap-3 py-1.5 pl-4 pr-1.5">
+          <p className="text-sm font-semibold text-ink">
+            Notifications
+            {unreadCount > 0 && <span className="meta ml-2 font-normal">{unreadCount} unread</span>}
+          </p>
           <button
             type="button"
             onClick={() => setIsOpen(false)}
-            className="p-1 text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100 transition-colors"
+            className="btn-icon h-8 w-8"
             aria-label="Close notifications"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-
-        <div className="max-h-80 overflow-y-auto divide-y divide-gray-50">
+        <div className="max-h-80 overflow-y-auto">
           {notifications.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <Bell className="w-10 h-10 mx-auto mb-2 text-gray-200" />
-              <p className="text-sm text-gray-400">No notifications yet</p>
-            </div>
+            <p className="meta border-t border-line px-4 py-6">No unread notifications</p>
           ) : (
-            notifications.slice(0, 5).map((notification: NotificationPreview) => (
-              <button
-                key={notification.id}
-                type="button"
-                onClick={() => handleNotificationClick(notification.id)}
-                className={`w-full flex items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-gray-50 focus:outline-none focus:bg-gray-50 ${
-                  !notification.is_read ? 'bg-primary-50/40' : ''
-                }`}
-                role="menuitem"
-              >
-
-                <div
-                  className={`w-1 self-stretch rounded-full flex-shrink-0 ${typeColor(
-                    notification.notification_type,
-                  )}`}
-                />
-
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <p
-                      className={`text-sm truncate ${
-                        !notification.is_read
-                          ? 'font-semibold text-gray-900'
-                          : 'font-medium text-gray-700'
-                      }`}
+            notifications.slice(0, 5).map((notification: NotificationPreview) => {
+              const type = TYPE_META[notification.notification_type] ?? OTHER_TYPE
+              const Icon = type.icon
+              const created = parseServerDate(notification.created_at)
+              return (
+                <button
+                  key={notification.id}
+                  type="button"
+                  onClick={() => handleNotificationClick(notification.id)}
+                  className="flex w-full items-start gap-3 border-t border-line px-4 py-3 text-left transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:outline-offset-[-2px]"
+                  role="menuitem"
+                >
+                  <Icon
+                    className={clsx('mt-0.5 h-4 w-4 flex-none', TONE_TEXT[type.tone])}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={clsx('block truncate text-sm text-ink', !notification.is_read && 'font-medium')}
                     >
                       {notification.title}
-                    </p>
-
-                    {!notification.is_read && (
-                      <span className="w-2 h-2 rounded-full bg-primary-500 flex-shrink-0" />
-                    )}
-                  </div>
-                  <p className="text-xs text-gray-500 mt-0.5 line-clamp-2">
-                    {notification.message}
-                  </p>
-                  <p className="flex items-center gap-1 text-[11px] text-gray-400 mt-1">
-                    <Clock className="w-3 h-3" />
-                    {timeAgo(notification.created_at)}
-                  </p>
-                </div>
-              </button>
-            ))
+                    </span>
+                    <span className="meta mt-0.5 line-clamp-2">{notification.message}</span>
+                    <span className="meta mt-0.5 block">
+                      {type.label} ·{' '}
+                      <time dateTime={notification.created_at} title={created.toLocaleString()}>
+                        {formatRelativeTime(created)}
+                      </time>
+                    </span>
+                  </span>
+                </button>
+              )
+            })
           )}
         </div>
 
-
-        <div className="border-t border-gray-100 dark:border-gray-700">
-          <Link
-            to="/notifications"
-            onClick={() => setIsOpen(false)}
-            className="block px-4 py-3 text-center text-sm font-medium text-primary-600 hover:text-primary-700 hover:bg-gray-50 transition-colors rounded-b-xl"
-          >
-            View all notifications
-          </Link>
-        </div>
+        <Link
+          to="/notifications"
+          onClick={() => setIsOpen(false)}
+          className="block border-t border-line px-4 py-2.5 text-center text-sm font-medium text-brand transition-colors hover:bg-surface-2 focus-visible:outline-offset-[-2px]"
+        >
+          View all<span className="sr-only"> notifications</span>
+        </Link>
       </div>
     </div>
   )

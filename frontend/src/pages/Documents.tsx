@@ -1,13 +1,27 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { aiSystemsApi, documentsApi } from '../services/api'
 import { Link } from 'react-router-dom'
-import { FileText, Download, Trash2, Plus, Edit, GitCompare, SearchX } from 'lucide-react'
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  GitCompare,
+  Plus,
+  Search,
+  SearchX,
+  Trash2,
+} from 'lucide-react'
+import clsx from 'clsx'
+import { aiSystemsApi, documentsApi } from '../services/api'
 import DocumentEditor from '../components/DocumentEditor'
 import CopyButton from '../components/CopyButton'
-import EmptyState from '../components/EmptyState'
+import { Badge, Empty, ErrorState, PageHeader, SkeletonRows } from '../components/ui'
+import { type Tone } from '../utils/risk'
+import { parseServerDate } from '../utils/date'
 
-interface Document {
+interface ComplianceDocument {
   id: number
   title: string
   document_type: string
@@ -22,6 +36,223 @@ interface AISystem {
   name: string
 }
 
+interface DocType {
+  value: string
+  label: string
+  /** The AI Act article the document answers */
+  article: string
+  /** The backend has a template for it, so it can be generated */
+  canGenerate: boolean
+}
+
+const DOC_TYPES: DocType[] = [
+  { value: 'technical_documentation', label: 'Technical documentation', article: 'Art. 11 and Annex IV', canGenerate: true },
+  { value: 'risk_assessment', label: 'Risk assessment report', article: 'Art. 9', canGenerate: true },
+  { value: 'data_governance', label: 'Data governance policy', article: 'Art. 10', canGenerate: true },
+  { value: 'human_oversight_plan', label: 'Human oversight plan', article: 'Art. 14', canGenerate: true },
+  { value: 'transparency_notice', label: 'Transparency notice', article: 'Art. 50', canGenerate: true },
+  { value: 'conformity_declaration', label: 'Declaration of conformity', article: 'Art. 47', canGenerate: true },
+  { value: 'incident_report', label: 'Incident report', article: 'Art. 73', canGenerate: false },
+]
+
+const GENERATABLE_TYPES = DOC_TYPES.filter((type) => type.canGenerate)
+
+const DOC_STATUSES: { value: string; label: string; tone: Tone }[] = [
+  { value: 'draft', label: 'Draft', tone: 'warn' },
+  { value: 'generated', label: 'Generated', tone: 'warn' },
+  { value: 'reviewed', label: 'Reviewed', tone: 'brand' },
+  { value: 'approved', label: 'Approved', tone: 'ok' },
+  { value: 'archived', label: 'Archived', tone: 'neutral' },
+]
+
+function humanize(value: string): string {
+  const words = value.replace(/_/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function docType(value: string): { label: string; article: string | null } {
+  const match = DOC_TYPES.find((type) => type.value === value)
+  return match ? { label: match.label, article: match.article } : { label: humanize(value), article: null }
+}
+
+function docStatus(value: string): { label: string; tone: Tone } {
+  return DOC_STATUSES.find((status) => status.value === value) ?? { label: humanize(value), tone: 'neutral' }
+}
+
+function formatDate(value: string): string {
+  const date = parseServerDate(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function downloadMarkdown(doc: ComplianceDocument) {
+  // Download as a Markdown file
+  const blob = new Blob([doc.content || ''], {
+    type: 'text/markdown',
+  })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${doc.title}.md`
+  a.click()
+}
+
+/**
+ * A modal sheet over a dimmed page. Focus moves into it on open and back on
+ * close; Escape closes it unless closeOnEscape is false.
+ */
+function Dialog({
+  label,
+  labelledBy,
+  onClose,
+  closeOnEscape = true,
+  className,
+  children,
+}: {
+  label?: string
+  labelledBy?: string
+  onClose: () => void
+  closeOnEscape?: boolean
+  className?: string
+  children: ReactNode
+}) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+
+  useEffect(() => {
+    onCloseRef.current = onClose
+  }, [onClose])
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    panelRef.current?.focus()
+    return () => previous?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!closeOnEscape) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) onCloseRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [closeOnEscape])
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div aria-hidden="true" className="absolute inset-0 bg-black/40" />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        aria-labelledby={labelledBy}
+        tabIndex={-1}
+        className={clsx('sheet relative max-h-full w-full focus:outline-none', className)}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function DocumentRow({
+  doc,
+  systemName,
+  onOpen,
+  onDelete,
+}: {
+  doc: ComplianceDocument
+  systemName?: string
+  onOpen: () => void
+  onDelete: () => void
+}) {
+  const type = docType(doc.document_type)
+  const status = docStatus(doc.status)
+  const created = formatDate(doc.created_at)
+
+  return (
+    <li className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2.5 border-t border-line py-3.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center">
+      <FileText className="mt-0.5 h-5 w-5 text-ink sm:mt-0" strokeWidth={1.75} aria-hidden="true" />
+
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium text-ink">{type.label}</span>
+          {type.article && <span className="meta">{type.article}</span>}
+        </p>
+        <div className="meta mt-0.5 flex flex-wrap items-center gap-x-1.5">
+          <span className="text-wrap-safe">{systemName ?? doc.title}</span>
+          {created && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">Created {created}</span>
+            </>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+            ID {doc.id}
+            <CopyButton
+              text={String(doc.id)}
+              label="Copy document ID"
+              successMessage="Document ID copied"
+              iconOnly
+              className="-my-1 h-6 w-6"
+            />
+          </span>
+        </div>
+      </div>
+
+      <div className="col-start-2 flex flex-wrap items-center gap-x-3 gap-y-2 sm:col-start-auto">
+        <div className="sm:w-24">
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
+        <div className="ml-auto flex items-center gap-0.5 sm:ml-0">
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`Open ${doc.title}`}
+            className="btn-secondary btn-sm mr-1.5"
+          >
+            Open
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadMarkdown(doc)}
+            title="Download as Markdown"
+            aria-label={`Download ${doc.title} as Markdown`}
+            className="btn-icon"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <Link
+            to={`/documents/${doc.id}/diff`}
+            state={{ title: doc.title }}
+            title="Compare versions"
+            aria-label={`Compare versions of ${doc.title}`}
+            className="btn-icon"
+          >
+            <GitCompare className="h-4 w-4" aria-hidden="true" />
+          </Link>
+          {doc.content ? (
+            <CopyButton text={doc.content} label="Copy text" successMessage="Document copied" iconOnly />
+          ) : (
+            <span aria-hidden="true" className="h-9 w-9" />
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            title="Delete"
+            aria-label={`Delete ${doc.title}`}
+            className="btn-icon"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </li>
+  )
+}
+
 export default function Documents() {
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
@@ -30,8 +261,8 @@ export default function Documents() {
   const [searchQuery, setSearchQuery] = useState('')
   const [filterType, setFilterType] = useState('all')
   const [filterStatus, setFilterStatus] = useState('all')
-  const [editingDoc, setEditingDoc] = useState<Document | null>(null)
-  const [documentToDelete, setDocumentToDelete] = useState<Document | null>(null)
+  const [editingDoc, setEditingDoc] = useState<ComplianceDocument | null>(null)
+  const [documentToDelete, setDocumentToDelete] = useState<ComplianceDocument | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const limit = 10
@@ -46,8 +277,8 @@ export default function Documents() {
     queryKey: ['documents', currentPage],
     queryFn: () => documentsApi.list({ skip: (currentPage - 1) * limit, limit }),
   })
-  const documents = (documentsData ?? []) as Document[]
-  const filteredDocuments = documents.filter((doc: Document) => {
+  const documents = (documentsData ?? []) as ComplianceDocument[]
+  const filteredDocuments = documents.filter((doc: ComplianceDocument) => {
     const matchesSearch =
       doc.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (doc.content || '').toLowerCase().includes(searchQuery.toLowerCase())
@@ -74,8 +305,8 @@ export default function Documents() {
   const errorMessage =
     (documentsErrorDetail instanceof Error && documentsErrorDetail.message) ||
     (systemsErrorDetail instanceof Error && systemsErrorDetail.message) ||
-    'Unable to load documents.'
-  
+    'Check your connection, then try again.'
+
   const generateMutation = useMutation({
     mutationFn: documentsApi.generate,
     onSuccess: () => {
@@ -92,14 +323,28 @@ export default function Documents() {
     },
   })
 
-  const documentTypes = [
-    { value: 'technical_documentation', label: 'Technical Documentation' },
-    { value: 'risk_assessment', label: 'Risk Assessment Report' },
-    { value: 'conformity_declaration', label: 'Declaration of Conformity' },
-    { value: 'data_governance', label: 'Data Governance Policy' },
-    { value: 'transparency_notice', label: 'Transparency Notice' },
-    { value: 'human_oversight_plan', label: 'Human Oversight Plan' },
-  ]
+  const systemName = (id: number | null) => systems.find((system) => system.id === id)?.name
+
+  const openGenerate = () => {
+    generateMutation.reset()
+    setShowModal(true)
+  }
+
+  const askToDelete = (doc: ComplianceDocument) => {
+    deleteMutation.reset()
+    setDocumentToDelete(doc)
+  }
+
+  const closeEditor = () => {
+    setEditingDoc(null)
+    setSaveError(null)
+  }
+
+  const clearFilters = () => {
+    setSearchQuery('')
+    setFilterType('all')
+    setFilterStatus('all')
+  }
 
   const handleGenerate = () => {
     if (!selectedSystem) return
@@ -122,56 +367,58 @@ export default function Documents() {
     }
   }
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'approved':
-        return 'bg-green-100 text-green-700'
-      case 'reviewed':
-        return 'bg-blue-100 text-blue-700'
-      case 'generated':
-        return 'bg-yellow-100 text-yellow-700'
-      default:
-        return 'bg-gray-100 text-gray-700'
-    }
-  }
+  const generateButton = (
+    <button type="button" onClick={openGenerate} disabled={systems.length === 0} className="btn-primary">
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      Generate document
+    </button>
+  )
+
+  const showFilters = isLoading || hasError || documents.length > 0
+  const showPagination = currentPage > 1 || documents.length >= limit
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Documents</h1>
-          <p className="text-gray-600">
-            Generate and manage compliance documentation
-          </p>
-        </div>
-        <button
-          onClick={() => setShowModal(true)}
-          disabled={systems.length === 0}
-          className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50"
-        >
-          <Plus className="w-5 h-5" />
-          Generate Document
-        </button>
-      </div>
+    <div>
+      <PageHeader
+        title="Documents"
+        subtitle="AegisAI drafts these from your assessments. Review each one, then export it."
+        actions={generateButton}
+      />
 
-      <div className="bg-white rounded-xl border border-gray-200 p-4">
-        <div className="flex flex-col md:flex-row gap-4">
-          <input
-            type="text"
-            placeholder="Search documents..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500"
-          />
+      {!isLoading && !hasError && systems.length === 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+          <p className="text-sm text-ink">You need to add an AI system before you can generate documents.</p>
+          <Link to="/ai-systems" className="btn-secondary btn-sm">
+            Go to AI systems
+          </Link>
+        </div>
+      )}
+
+      {showFilters && (
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              placeholder="Search by title or text"
+              aria-label="Search documents"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="field pl-9"
+            />
+          </div>
 
           <select
             value={filterType}
             onChange={(e) => setFilterType(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg"
+            aria-label="Filter by type"
+            className="field sm:w-56"
           >
-            <option value="all">All Types</option>
-
-            {documentTypes.map((type) => (
+            <option value="all">All types</option>
+            {DOC_TYPES.map((type) => (
               <option key={type.value} value={type.value}>
                 {type.label}
               </option>
@@ -181,277 +428,160 @@ export default function Documents() {
           <select
             value={filterStatus}
             onChange={(e) => setFilterStatus(e.target.value)}
-            className="px-4 py-2 border border-gray-300 rounded-lg"
+            aria-label="Filter by status"
+            className="field sm:w-44"
           >
-            <option value="all">All Statuses</option>
-            <option value="generated">Generated</option>
-            <option value="reviewed">Reviewed</option>
-            <option value="approved">Approved</option>
+            <option value="all">All statuses</option>
+            {DOC_STATUSES.map((status) => (
+              <option key={status.value} value={status.value}>
+                {status.label}
+              </option>
+            ))}
           </select>
-        </div>
-      </div>
-
-      {!hasError && systems.length === 0 && (
-        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-yellow-800 text-sm">
-          You need to add an AI system first before generating documents.
         </div>
       )}
 
       {isLoading ? (
-        <div className="grid gap-4">
-          {[...Array(3)].map((_, index) => (
-            <div
-              key={index}
-              className="bg-white rounded-xl border border-gray-200 p-6 animate-pulse"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-start gap-4 flex-1">
-                  <div className="w-12 h-12 bg-gray-200 rounded-lg"></div>
-
-                  <div className="flex-1 space-y-3">
-                    <div className="h-5 bg-gray-200 rounded w-1/3"></div>
-
-                    <div className="flex gap-2">
-                      <div className="h-5 bg-gray-200 rounded w-20"></div>
-                      <div className="h-5 bg-gray-200 rounded w-16"></div>
-                      <div className="h-5 bg-gray-200 rounded w-24"></div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  <div className="w-9 h-9 bg-gray-200 rounded-lg"></div>
-                  <div className="w-9 h-9 bg-gray-200 rounded-lg"></div>
-                  <div className="w-9 h-9 bg-gray-200 rounded-lg"></div>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-4 border-t border-gray-100 space-y-2">
-                <div className="h-3 bg-gray-200 rounded w-full"></div>
-                <div className="h-3 bg-gray-200 rounded w-5/6"></div>
-                <div className="h-3 bg-gray-200 rounded w-4/6"></div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <>
+          <span role="status" className="sr-only">
+            Loading documents
+          </span>
+          <SkeletonRows rows={4} />
+        </>
       ) : hasError ? (
-        <div className="text-center py-12 bg-white rounded-xl border border-gray-200">
-          <FileText className="w-16 h-16 mx-auto mb-4 text-red-200" />
-          <h3 className="text-lg font-medium text-gray-900">Unable to load documents</h3>
-          <p className="text-gray-500 mt-1">{errorMessage}</p>
-          <button
-            onClick={() => {
-              refetchDocuments()
-              refetchSystems()
-            }}
-            className="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorState
+          title="Unable to load documents"
+          message={errorMessage}
+          onRetry={() => {
+            refetchDocuments()
+            refetchSystems()
+          }}
+        />
       ) : documents.length === 0 ? (
-        <EmptyState
+        <Empty
           icon={FileText}
           title="No documents yet"
-          message="Generate your first compliance document"
+          message="Generate your first document from one of your AI systems."
+          action={generateButton}
+        />
+      ) : filteredDocuments.length === 0 ? (
+        <Empty
+          icon={SearchX}
+          title="No matching documents"
+          message="Try another search, or clear the filters."
           action={
-            <button
-              onClick={() => setShowModal(true)}
-              disabled={systems.length === 0}
-              className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50"
-            >
-              <Plus className="w-5 h-5" />
-              Generate Document
+            <button type="button" onClick={clearFilters} className="btn-secondary btn-sm">
+              Clear filters
             </button>
           }
         />
       ) : (
-        filteredDocuments.length === 0 ? (
-        <EmptyState
-          icon={SearchX}
-          title="No matching documents"
-          message="Try adjusting your search or filters"
-        />
-      ) : (
-        <div className="grid gap-4">
-          {filteredDocuments.map((doc: Document) => (
-            <div
+        <ul aria-label="Documents" className="border-b border-line">
+          {filteredDocuments.map((doc: ComplianceDocument) => (
+            <DocumentRow
               key={doc.id}
-              className="bg-white rounded-xl border border-gray-200 p-6"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-start gap-4">
-                  <div className="p-3 bg-primary-50 rounded-lg">
-                    <FileText className="w-6 h-6 text-primary-600" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-semibold text-gray-900">{doc.title}</h3>
-                      <span className="inline-flex items-center gap-1 text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded px-2 py-0.5">
-                        Compliance ID: #{doc.id}
-                        <CopyButton
-                          text={String(doc.id)}
-                          label="Copy ID"
-                          copiedLabel="Copied!"
-                          successMessage="Compliance ID copied!"
-                          iconOnly
-                          className="!p-0.5 !border-0 !rounded"
-                        />
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-3 mt-2">
-                      <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">
-                        {doc.document_type.replace(/_/g, ' ')}
-                      </span>
-                      <span
-                        className={`text-xs px-2 py-1 rounded ${getStatusColor(
-                          doc.status
-                        )}`}
-                      >
-                        {doc.status}
-                      </span>
-                      <span className="text-xs text-gray-500">
-                        {new Date(doc.created_at).toLocaleDateString()}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {doc.content && (
-                    <CopyButton
-                      text={doc.content}
-                      label="Copy"
-                      copiedLabel="Copied!"
-                      successMessage="Document copied!"
-                      iconOnly
-                    />
-                  )}
-                  <Link
-                    to={`/documents/${doc.id}/diff`}
-                    className="p-2 text-gray-400 hover:text-purple-600 rounded-lg hover:bg-purple-50"
-                    title="Compare Versions"
-                  >
-                    <GitCompare className="w-5 h-5" />
-                  </Link>
-                  <button
-                    onClick={() => setEditingDoc(doc)}
-                    className="p-2 text-gray-400 hover:text-blue-600 rounded-lg hover:bg-blue-50"
-                    title="Edit"
-                  >
-                    <Edit className="w-5 h-5" />
-                  </button>
-
-                  <button
-                    onClick={() => {
-                      // Download as text file
-                      const blob = new Blob([doc.content || ''], {
-                        type: 'text/markdown',
-                      })
-                      const url = URL.createObjectURL(blob)
-                      const a = document.createElement('a')
-                      a.href = url
-                      a.download = `${doc.title}.md`
-                      a.click()
-                    }}
-                    className="p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
-                  >
-                    <Download className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={() => setDocumentToDelete(doc)}
-                    className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50"
-                  >
-                    <Trash2 className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Preview */}
-              {doc.content && (
-                <div className="mt-4 pt-4 border-t border-gray-100">
-                  <pre className="text-xs text-gray-600 bg-gray-50 p-3 rounded-lg overflow-auto max-h-32">
-                    {doc.content.slice(0, 500)}...
-                  </pre>
-                </div>
-              )}
-            </div>
+              doc={doc}
+              systemName={systemName(doc.ai_system_id)}
+              onOpen={() => setEditingDoc(doc)}
+              onDelete={() => askToDelete(doc)}
+            />
           ))}
-        </div>
-      ))}
-
-      {/* Pagination Controls */}
-      <div className="flex items-center justify-between pt-4">
-        <button
-          onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-          disabled={currentPage === 1}
-          className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-        >
-          Previous
-        </button>
-
-        <span className="text-sm font-medium text-gray-700">
-          Page {currentPage}
-        </span>
-
-        <button
-          onClick={() => setCurrentPage((prev) => prev + 1)}
-          disabled={documents.length < limit}
-          className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-        >
-          Next
-        </button>
-      </div>
-
-
-      {/* Delete Confirmation Modal */}
-      {documentToDelete && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-lg font-semibold text-gray-900 mb-2">
-              Delete Document
-            </h2>
-            <p className="text-gray-600">
-              Are you sure you want to delete {documentToDelete.title}? This cannot be undone.
-            </p>
-            <div className="flex justify-end gap-3 pt-6">
-              <button
-                type="button"
-                onClick={() => setDocumentToDelete(null)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => deleteMutation.mutate(documentToDelete.id)}
-                disabled={deleteMutation.isPending}
-                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+        </ul>
       )}
 
-      {/* Generate Modal */}
-      {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">
-              Generate Document
+      {/* Pagination */}
+      {showPagination && (
+        <nav aria-label="Pages" className="mt-6 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+            disabled={currentPage === 1}
+            className="btn-secondary btn-sm"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            Previous
+          </button>
+
+          <span className="meta">Page {currentPage}</span>
+
+          <button
+            type="button"
+            onClick={() => setCurrentPage((prev) => prev + 1)}
+            disabled={documents.length < limit}
+            className="btn-secondary btn-sm"
+          >
+            Next
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </nav>
+      )}
+
+      {/* Delete confirmation */}
+      {documentToDelete && (
+        <Dialog labelledBy="delete-document-title" onClose={() => setDocumentToDelete(null)} className="max-w-md">
+          <div className="px-5 pb-5 pt-5 sm:px-6 sm:pt-6">
+            <h2 id="delete-document-title" className="display text-[19px] leading-tight">
+              Delete this document?
             </h2>
-            <div className="space-y-4">
+            <p className="mt-2 break-words text-muted">
+              “{documentToDelete.title}” will be deleted. This can’t be undone.
+            </p>
+            {deleteMutation.isError && (
+              <p role="alert" className="field-error">
+                Couldn’t delete the document. Try again.
+              </p>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-line px-5 py-4 sm:px-6">
+            <button type="button" onClick={() => setDocumentToDelete(null)} className="btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteMutation.mutate(documentToDelete.id)}
+              disabled={deleteMutation.isPending}
+              className="btn-danger"
+            >
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Generate */}
+      {showModal && (
+        <Dialog
+          labelledBy="generate-document-title"
+          onClose={() => setShowModal(false)}
+          className="max-w-xl overflow-y-auto"
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              handleGenerate()
+            }}
+          >
+            <div className="px-5 pt-5 sm:px-6 sm:pt-6">
+              <h2 id="generate-document-title" className="display text-[19px] leading-tight">
+                Generate document
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                AegisAI drafts it from the system’s details and its latest assessment. You can edit it afterwards.
+              </p>
+            </div>
+
+            <div className="space-y-5 px-5 py-5 sm:px-6">
               <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  AI System
+                <label htmlFor="generate-system" className="label">
+                  AI system
                 </label>
                 <select
-                  value={selectedSystem || ''}
-                  onChange={(e) => setSelectedSystem(parseInt(e.target.value))}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg"
+                  id="generate-system"
+                  value={selectedSystem ?? ''}
+                  onChange={(e) => setSelectedSystem(e.target.value ? Number(e.target.value) : null)}
+                  className="field"
                 >
-                  <option value="">Select AI system...</option>
+                  <option value="">Choose a system</option>
                   {systems.map((system: AISystem) => (
                     <option key={system.id} value={system.id}>
                       {system.name}
@@ -459,66 +589,81 @@ export default function Documents() {
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Document Type
-                </label>
-                <select
-                  value={selectedType}
-                  onChange={(e) => setSelectedType(e.target.value)}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg"
-                >
-                  {documentTypes.map((type) => (
-                    <option key={type.value} value={type.value}>
-                      {type.label}
-                    </option>
+
+              <fieldset>
+                <legend className="label">Document type</legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {GENERATABLE_TYPES.map((type) => (
+                    <label key={type.value} className="choice items-start py-2.5">
+                      <input
+                        type="radio"
+                        name="document_type"
+                        value={type.value}
+                        checked={selectedType === type.value}
+                        onChange={() => setSelectedType(type.value)}
+                        className="mt-1 h-4 w-4 flex-none accent-brand"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium leading-snug text-ink">{type.label}</span>
+                        <span className="meta block">{type.article}</span>
+                      </span>
+                    </label>
                   ))}
-                </select>
-              </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleGenerate}
-                  disabled={!selectedSystem || generateMutation.isPending}
-                  className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50"
-                >
-                  {generateMutation.isPending ? 'Generating...' : 'Generate'}
-                </button>
-              </div>
+                </div>
+              </fieldset>
+
+              {generateMutation.isError && (
+                <p role="alert" className="field-error">
+                  Couldn’t generate the document. Try again in a moment.
+                </p>
+              )}
             </div>
-          </div>
-        </div>
+
+            <div className="flex justify-end gap-2 border-t border-line px-5 py-4 sm:px-6">
+              <button type="button" onClick={() => setShowModal(false)} className="btn-secondary">
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!selectedSystem || generateMutation.isPending}
+                className="btn-primary"
+              >
+                {generateMutation.isPending ? 'Generating…' : 'Generate'}
+              </button>
+            </div>
+          </form>
+        </Dialog>
       )}
 
-      {/* Editor Modal */}
+      {/* Save error from the editor */}
       {saveError && (
-        <div className="fixed top-4 right-4 z-50 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg shadow-lg">
-          {saveError}
+        <div
+          role="alert"
+          className="fixed right-4 top-4 z-[60] flex max-w-sm items-start gap-2.5 rounded-lg border border-danger/40 bg-surface px-4 py-3 text-sm text-ink"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-none text-danger" aria-hidden="true" />
+          <span className="min-w-0 break-words">{saveError}</span>
         </div>
       )}
 
+      {/* Editor */}
       {editingDoc && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-40 p-4">
-          <div className="bg-white rounded-xl w-full max-w-6xl h-[90vh]">
-            <DocumentEditor
-              documentId={editingDoc.id}
-              initialContent={editingDoc.content || ''}
-              onSave={handleSaveDocument}
-              onClose={() => {
-                setEditingDoc(null)
-                setSaveError(null)
-              }}
-            />
-          </div>
-        </div>
+        <Dialog
+          label={`Edit ${editingDoc.title}`}
+          onClose={closeEditor}
+          closeOnEscape={false}
+          className="flex h-[90vh] max-w-6xl flex-col overflow-hidden"
+        >
+          <DocumentEditor
+            documentId={editingDoc.id}
+            initialContent={editingDoc.content || ''}
+            onSave={handleSaveDocument}
+            onClose={closeEditor}
+            title={docType(editingDoc.document_type).label}
+            subtitle={systemName(editingDoc.ai_system_id) ?? editingDoc.title}
+          />
+        </Dialog>
       )}
     </div>
   )
 }
-

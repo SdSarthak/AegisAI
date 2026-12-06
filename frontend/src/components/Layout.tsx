@@ -1,145 +1,250 @@
-import { useState } from 'react'
-import { Outlet, Link, useLocation } from 'react-router-dom'
-import { useAuthStore } from '../stores/authStore'
-import ThemeToggle from './ThemeToggle'
+import { Suspense, useEffect, useRef, useState } from 'react'
+import { Outlet, NavLink, Link, useLocation } from 'react-router-dom'
 import {
   LayoutDashboard,
-  Bot,
-  FileCheck,
+  Layers,
+  ClipboardCheck,
   FileText,
-  MessageSquareText,
-  LogOut,
-  Shield,
   ShieldCheck,
-  ChevronLeft,
-  ChevronRight,
-  BarChart,
+  MessageCircleQuestion,
+  BarChart3,
+  LogOut,
+  Menu,
+  X,
+  type LucideIcon,
 } from 'lucide-react'
+import clsx from 'clsx'
+import { useAuthStore } from '../stores/authStore'
+import ThemeToggle from './ThemeToggle'
 import NotificationBell from './NotificationBell'
+import BackendStatus from './BackendStatus'
+import { Logo, Spinner } from './ui'
 
-const navigation = [
-  { name: 'Dashboard', href: '/', icon: LayoutDashboard },
-  { name: 'Analytics', href: '/analytics', icon: BarChart },
-  { name: 'AI Systems', href: '/ai-systems', icon: Bot },
-  { name: 'Risk Classification', href: '/classification', icon: FileCheck },
-  { name: 'Documents', href: '/documents', icon: FileText },
-  { name: 'LLM Guard', href: '/guard', icon: ShieldCheck },
-  { name: 'Chatbot', href: '/rag-chat', icon: MessageSquareText },
+interface NavItem {
+  name: string
+  href: string
+  icon: LucideIcon
+  /** Extra path prefixes that should highlight this item */
+  match?: string[]
+}
+
+const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
+  { items: [{ name: 'Overview', href: '/', icon: LayoutDashboard }] },
+  {
+    label: 'Comply',
+    items: [
+      { name: 'AI systems', href: '/ai-systems', icon: Layers },
+      { name: 'Assess a system', href: '/classification', icon: ClipboardCheck },
+      { name: 'Documents', href: '/documents', icon: FileText },
+    ],
+  },
+  {
+    label: 'Protect',
+    items: [
+      { name: 'Prompt guard', href: '/guard', icon: ShieldCheck },
+      { name: 'Ask the regulation', href: '/rag-chat', icon: MessageCircleQuestion },
+    ],
+  },
+  { label: 'Report', items: [{ name: 'Analytics', href: '/analytics', icon: BarChart3 }] },
 ]
 
-export default function Layout() {
-  const location = useLocation()
-  const { user, logout } = useAuthStore()
-  const displayName = user?.full_name || user?.email || 'Demo User'
-  const companyName = user?.company_name || 'Free Plan'
-  const [isCollapsed, setIsCollapsed] = useState(false)
+function initials(name: string): string {
+  const parts = name.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean)
+  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || 'U'
+}
+
+function isActive(pathname: string, item: NavItem): boolean {
+  if (item.href === '/') return pathname === '/'
+  return [item.href, ...(item.match ?? [])].some((p) => pathname === p || pathname.startsWith(`${p}/`))
+}
+
+function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const { pathname } = useLocation()
+  const { user } = useAuthStore()
+  const workspace = user?.company_name || 'Your workspace'
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-black dark:text-white">
-      
-      {/* Sidebar */}
-      <div
-        className={`fixed inset-y-0 left-0 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 transition-[width] duration-200 z-40 ${
-          isCollapsed ? 'w-20' : 'w-64'
-        }`}
-      >
-        {/* Logo */}
-        <div className="flex items-center justify-between gap-2 px-4 py-4 border-b border-gray-200 dark:border-gray-700">
-          <div className="flex items-center gap-2">
-            <Shield className="w-8 h-8 text-primary-600" />
+    <div className="flex h-full flex-col gap-1 bg-sidebar px-3 py-4 text-sidebar-ink [&_:focus-visible]:outline-sidebar-accent">
+      <Link to="/" onClick={onNavigate} className="mb-3 px-2.5 py-1 text-sidebar-ink">
+        <Logo markClassName="h-7 w-7 text-[15px] text-sidebar-accent" />
+      </Link>
 
-            <span
-              className={`text-lg font-semibold text-gray-900 dark:text-white ${
-                isCollapsed ? 'sr-only' : ''
-              }`}
-            >
-              AegisAI
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setIsCollapsed((prev) => !prev)}
-            className="p-2 text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-            aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {isCollapsed ? (
-              <ChevronRight className="w-5 h-5" />
-            ) : (
-              <ChevronLeft className="w-5 h-5" />
-            )}
-          </button>
-        </div>
-
-        {/* Navigation */}
-        <nav className="flex flex-col gap-1 p-4">
-          {navigation.map((item) => {
-            const isActive = location.pathname === item.href
-
-            return (
-              <Link
-                key={item.name}
-                to={item.href}
-                title={item.name}
-                className={`flex items-center gap-3 px-3 py-2 rounded-lg transition-colors ${
-                  isActive
-                    ? 'bg-primary-50 text-primary-700 dark:bg-primary-900 dark:text-white'
-                    : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-                } ${isCollapsed ? 'justify-center' : ''}`}
-              >
-                <item.icon className="w-5 h-5" />
-                <span className={isCollapsed ? 'sr-only' : ''}>
-                  {item.name}
-                </span>
-              </Link>
-            )
-          })}
-        </nav>
-
-        {/* User section */}
-        <div className="absolute bottom-0 left-0 right-0 p-4 border-t border-gray-200 dark:border-gray-700">
-          <div
-            className={`flex items-center ${
-              isCollapsed ? 'justify-center' : 'justify-between'
-            }`}
-          >
-            <div className={isCollapsed ? 'sr-only' : 'truncate'}>
-              <p className="text-sm font-medium text-gray-900 dark:text-white truncate">
-                {displayName}
-              </p>
-              <p className="text-xs text-gray-500 truncate dark:text-gray-400">
-                {companyName}
-              </p>
-            </div>
-
-            <button
-              onClick={logout}
-              className="p-2 text-gray-400 dark:text-gray-300 hover:text-gray-600 dark:hover:text-white rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
-              aria-label="Log out"
-            >
-              <LogOut className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
+      <div className="mb-3 rounded-md border border-sidebar-ink/20 px-2.5 py-2 text-[13px]">
+        <p className="text-xs text-sidebar-muted">Workspace</p>
+        <p className="truncate font-medium">{workspace}</p>
       </div>
 
-      {/* Main content */}
-      <div
-        className={`transition-[padding] duration-200 ${
-          isCollapsed ? 'pl-20' : 'pl-64'
-        }`}
-      >
-        {/* Header */}
-        <header className="sticky top-0 z-30 flex items-center justify-end gap-3 px-8 py-3 bg-white/80 dark:bg-gray-800/80 backdrop-blur-md border-b border-gray-200/60 dark:border-gray-700">
-          <NotificationBell />
+      <nav aria-label="Main" className="flex flex-col gap-4">
+        {NAV_GROUPS.map((group, gi) => (
+          <div key={group.label ?? gi} className="flex flex-col gap-0.5">
+            {group.label && <p className="px-2.5 pb-1 text-xs text-sidebar-muted">{group.label}</p>}
+            {group.items.map((item) => {
+              const active = isActive(pathname, item)
+              return (
+                <NavLink
+                  key={item.href}
+                  to={item.href}
+                  end={item.href === '/'}
+                  onClick={onNavigate}
+                  aria-current={active ? 'page' : undefined}
+                  className={clsx(
+                    'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[14px] transition-colors',
+                    active
+                      ? 'bg-sidebar-ink/15 font-medium text-sidebar-ink'
+                      : 'text-sidebar-ink/85 hover:bg-sidebar-ink/10 hover:text-sidebar-ink',
+                  )}
+                >
+                  <item.icon className="h-[18px] w-[18px] flex-none" strokeWidth={1.75} aria-hidden="true" />
+                  {item.name}
+                </NavLink>
+              )
+            })}
+          </div>
+        ))}
+      </nav>
 
-          {/* ✅ FINAL THEME BUTTON (clean placement) */}
-          <ThemeToggle />
+      <div className="mt-auto flex flex-col gap-3 px-2.5 pt-4 text-[13px]">
+        <BackendStatus variant="sidebar" />
+        <p className="text-xs text-sidebar-muted">Open source · AGPL-3.0</p>
+      </div>
+    </div>
+  )
+}
+
+function UserMenu() {
+  const { user, logout } = useAuthStore()
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const name = user?.full_name || user?.email || 'Account'
+
+  useEffect(() => {
+    if (!open) return
+    const onClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={`Account: ${name}`}
+        className="grid h-8 w-8 place-items-center rounded-full bg-wash text-xs font-semibold text-brand"
+      >
+        {initials(name)}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="absolute right-0 top-10 z-50 w-60 rounded-lg border border-line bg-surface p-1.5 shadow-lg"
+        >
+          <div className="px-2.5 py-2">
+            <p className="truncate text-sm font-medium text-ink">{name}</p>
+            {user?.email && user.full_name && <p className="meta truncate">{user.email}</p>}
+          </div>
+          <div className="my-1 border-t border-line" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={logout}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-ink hover:bg-surface-2"
+          >
+            <LogOut className="h-4 w-4 text-muted" aria-hidden="true" />
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function Layout() {
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const { pathname } = useLocation()
+
+  useEffect(() => setDrawerOpen(false), [pathname])
+
+  return (
+    <div className="min-h-screen bg-canvas text-ink">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[60] focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
+      >
+        Skip to content
+      </a>
+
+      {/* Desktop sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 border-r border-sidebar-ink/10 lg:block">
+        <Sidebar />
+      </aside>
+
+      {/* Mobile drawer */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <button
+            type="button"
+            aria-label="Close menu"
+            className="absolute inset-0 bg-black/40"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <div className="absolute inset-y-0 left-0 w-64">
+            <Sidebar onNavigate={() => setDrawerOpen(false)} />
+          </div>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Close menu"
+            className="absolute left-[16.5rem] top-3 grid h-9 w-9 place-items-center rounded-md bg-surface text-ink"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <div className="lg:pl-60">
+        <header className="sticky top-0 z-30 border-b border-line bg-canvas/90 backdrop-blur supports-[backdrop-filter]:bg-canvas/75">
+          <div className="mx-auto flex h-14 max-w-page items-center gap-2 px-4 sm:px-6 lg:px-8">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+              className="btn-icon -ml-2 lg:hidden"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+            <Link to="/" className="text-ink lg:hidden">
+              <Logo markClassName="h-6 w-6 text-[13px] text-brand" />
+            </Link>
+            <div className="ml-auto flex items-center gap-1">
+              <NotificationBell />
+              <ThemeToggle />
+              <div className="ml-1.5">
+                <UserMenu />
+              </div>
+            </div>
+          </div>
         </header>
 
-        {/* Content */}
-        <main className="p-8 min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-200">
-          <Outlet />
+        <main id="main" className="mx-auto max-w-page px-4 pb-16 pt-7 sm:px-6 lg:px-8">
+          <Suspense
+            fallback={
+              <div className="grid min-h-[40vh] place-items-center">
+                <Spinner label="Loading the page" />
+              </div>
+            }
+          >
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
