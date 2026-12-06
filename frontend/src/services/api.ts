@@ -1,5 +1,6 @@
 import axios, { InternalAxiosRequestConfig, AxiosResponse } from 'axios'
 import { useAuthStore } from '../stores/authStore'
+import { redirectToExpiredLogin } from '../utils/session'
 
 const configuredApiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim()
 const API_BASE_URL = configuredApiBaseUrl ? configuredApiBaseUrl.replace(/\/$/, '') : '/api/v1'
@@ -40,18 +41,61 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config
 })
 
-const AUTH_ENDPOINTS = ['/auth/login', '/auth/register']
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/forgot-password', '/auth/reset-password']
 
-// Handle 401 errors
+function detailToText(detail: unknown): string | null {
+  if (typeof detail === 'string') return detail.trim() || null
+  if (Array.isArray(detail)) {
+    // FastAPI validation errors: [{ loc, msg, type }, ...]
+    const messages = detail
+      .map((item) => detailToText(isRecord(item) ? item.msg ?? item.message : item))
+      .filter((text): text is string => !!text)
+      .map((text) => text.replace(/^Value error, /, ''))
+    return messages.length ? Array.from(new Set(messages)).join(' ') : null
+  }
+  if (isRecord(detail)) return detailToText(detail.message ?? detail.msg ?? detail.detail)
+  return null
+}
+
+/**
+ * A sentence to show for a failed request. Reads FastAPI's `detail` whether
+ * it is a string, a list of validation errors or an object, so the UI
+ * never shows "[object Object]".
+ */
+export function getApiErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.'): string {
+  if (axios.isAxiosError(error)) {
+    const status = error.response?.status
+    const detail = detailToText(isRecord(error.response?.data) ? error.response?.data.detail : null)
+    if (detail) return detail
+    if (!error.response) {
+      return error.code === 'ECONNABORTED'
+        ? 'The server took too long to answer. It may be waking up; try again in a minute.'
+        : 'Can’t reach the server. It may be waking up; try again in a minute.'
+    }
+    if (status === 502 || status === 503 || status === 504) {
+      return 'The server is waking up or busy. Try again in a minute.'
+    }
+    return fallback
+  }
+  if (error instanceof Error && error.message) return error.message
+  return fallback
+}
+
+// Only a 401 on a signed-in request ends the session. Network errors,
+// timeouts and 502/503/504 while the hosted server wakes up never do.
 api.interceptors.response.use(
   (response: AxiosResponse) => response,
   (error: unknown) => {
     if (!axios.isAxiosError(error)) {
-  return Promise.reject(error)
-}
+      return Promise.reject(error)
+    }
+    // Callers that show err.message get the server's explanation.
+    error.message = getApiErrorMessage(error, error.message)
+
     const url = error.config?.url || ''
     const isAuthEndpoint = AUTH_ENDPOINTS.some((endpoint) => url.includes(endpoint))
-    const isUnAuthorized = error.response?.status === 401 && !isAuthEndpoint
+    const sentToken = !!error.config?.headers?.Authorization
+    const isUnAuthorized = error.response?.status === 401 && sentToken && !isAuthEndpoint
 
     if (isUnAuthorized) {
       if (isHandling401) {
@@ -65,16 +109,9 @@ api.interceptors.response.use(
       isHandling401 = true
       const currentError = error
 
-      // Logout and navigate to login without forcing a full page reload.
+      // Sign out and open the sign-in page, which returns here afterwards.
       useAuthStore.getState().logout()
-      try {
-        window.history.pushState({}, '', '/login')
-        // Notify router listeners (e.g., react-router) to handle navigation.
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      } catch (e) {
-        // Fallback: if SPA navigation fails, perform a safe replace.
-        window.location.replace('/login')
-      }
+      redirectToExpiredLogin()
 
       // Reject all queued promises with their original error so no caller is
       // left hanging after the handler finishes.
@@ -249,6 +286,12 @@ export const aiSystemsApi = {
     })
     return data
   },
+}
+
+// Checklist ticks for an assessed system, { item_id: done }. Returns the updated system.
+export const saveChecklist = async (id: number, progress: Record<string, boolean>) => {
+  const { data } = await api.put(`/ai-systems/${id}/checklist`, progress)
+  return data
 }
 
 // Classification API

@@ -25,6 +25,16 @@ RUN python -c "import os; from fastembed import TextEmbedding; TextEmbedding(os.
 COPY backend/ .
 COPY deploy/render/start.sh /start.sh
 
+# Embed the bundled EU AI Act into a read-only index that every user's
+# questions search, so the chat works before anyone uploads a document.
+# Settings needs a database URL and secret key to load; this step uses
+# neither, and the placeholders are not kept in the image.
+RUN EMBEDDING_PROVIDER=huggingface \
+    DATABASE_URL=sqlite:// \
+    SECRET_KEY=image-build-placeholder-never-used-at-runtime \
+    REDIS_URL=redis://127.0.0.1:6379/0 \
+    python -m scripts.build_shared_index
+
 # Defaults for the hosted backend; Render's environment variables override them.
 ENV DEBUG=false \
     REDIS_URL=redis://127.0.0.1:6379/0 \

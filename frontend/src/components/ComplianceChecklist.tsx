@@ -10,33 +10,32 @@ export interface ChecklistItem {
 }
 
 interface ComplianceChecklistProps {
-  systemId: number
-  riskLevel: 'minimal' | 'limited' | 'high' | 'unacceptable'
+  systemId?: number
+  riskLevel?: 'minimal' | 'limited' | 'high' | 'unacceptable'
   items: ChecklistItem[]
+  /** Done items by id. Without it, ticks are kept in this view only. */
+  checked?: Record<string, boolean>
+  onToggle?: (id: string, done: boolean) => void
 }
 
 /**
  * Duties to tick off, one rule-separated row each, with progress above.
- * Ticks are kept in this view only; they are not saved.
+ * The parent saves ticks by passing `checked` and `onToggle`.
  */
-export default function ComplianceChecklist({ items }: ComplianceChecklistProps) {
-  const [checked, setChecked] = useState<Set<string>>(new Set())
+export default function ComplianceChecklist({ items, checked: checkedProp, onToggle }: ComplianceChecklistProps) {
+  const [localChecked, setLocalChecked] = useState<Record<string, boolean>>({})
+  const checked = checkedProp ?? localChecked
 
   const toggle = (id: string) => {
-    setChecked((prev) => {
-      const next = new Set(prev)
-
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-      }
-
-      return next
-    })
+    const done = !checked[id]
+    if (onToggle) {
+      onToggle(id, done)
+    } else {
+      setLocalChecked((prev) => ({ ...prev, [id]: done }))
+    }
   }
 
-  const done = items.filter((item) => checked.has(item.id)).length
+  const done = items.filter((item) => checked[item.id]).length
   const progress = items.length > 0 ? Math.round((done / items.length) * 100) : 0
   const complete = items.length > 0 && done === items.length
 
@@ -58,7 +57,7 @@ export default function ComplianceChecklist({ items }: ComplianceChecklistProps)
 
       <ul className="mt-3">
         {items.map((item) => {
-          const isChecked = checked.has(item.id)
+          const isChecked = checked[item.id] === true
 
           return (
             <li key={item.id}>

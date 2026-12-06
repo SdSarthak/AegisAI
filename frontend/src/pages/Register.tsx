@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
-import { authApi } from '../services/api'
+import { authApi, getApiErrorMessage } from '../services/api'
 import clsx from 'clsx'
 import { AlertCircle, Check, Circle } from 'lucide-react'
 import AuthShell from '../components/AuthShell'
+import OAuthButtons from '../components/OAuthButtons'
 
 interface ValidationError {
   field: string
@@ -115,7 +116,7 @@ export default function Register() {
           if (typeof detail === 'object' && detail.field && detail.message) {
             setErrors([{ field: detail.field, message: detail.message }])
           } else {
-            setErrors([{ field: 'general', message: String(detail) }])
+            setErrors([{ field: 'general', message: getApiErrorMessage(err) }])
           }
         } else if (err.code === 'ERR_NETWORK') {
           setErrors([
@@ -187,6 +188,8 @@ export default function Register() {
           Sign in
         </Link>
       </p>
+
+      <OAuthButtons />
 
       <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
         {generalError && (

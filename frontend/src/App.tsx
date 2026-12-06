@@ -7,6 +7,10 @@ import { Spinner } from './components/ui'
 import Landing from './pages/Landing'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
+import OAuthCallback from './pages/OAuthCallback'
+import { useServerStatus, WAKING_MESSAGE } from './stores/serverStatus'
 import NotFound from './pages/NotFound'
 
 // Signed-in pages load on demand, so the website and sign-in pages don't
@@ -22,9 +26,10 @@ const GuardConsole = lazy(() => import('./pages/GuardConsole'))
 const RagChat = lazy(() => import('./pages/RagChat'))
 
 function SessionCheck() {
+  const waking = useServerStatus((s) => s.waking)
   return (
     <div className="grid min-h-screen place-items-center bg-canvas">
-      <Spinner label="Checking your session" />
+      <Spinner label={waking ? WAKING_MESSAGE : 'Checking your session'} />
     </div>
   )
 }
@@ -77,6 +82,9 @@ function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route
           path="/"
           element={

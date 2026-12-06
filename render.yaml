@@ -37,3 +37,6 @@ services:
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
         value: openai/gpt-oss-20b
+      # Vercel's proxy refuses request bodies over about 4.5 MB.
+      - key: RAG_MAX_UPLOAD_MB
+        value: "4"

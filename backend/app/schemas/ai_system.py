@@ -1,23 +1,24 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from app.models.ai_system import RiskLevel, ComplianceStatus
 
 
 class AISystemCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-    version: Optional[str] = None
-    use_case: Optional[str] = None
-    sector: Optional[str] = None
+    # Limits match the database column sizes.
+    name: str = Field(..., max_length=255)
+    description: Optional[str] = Field(None, max_length=5000)
+    version: Optional[str] = Field(None, max_length=50)
+    use_case: Optional[str] = Field(None, max_length=255)
+    sector: Optional[str] = Field(None, max_length=255)
 
 
 class AISystemUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    version: Optional[str] = None
-    use_case: Optional[str] = None
-    sector: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=255)
+    description: Optional[str] = Field(None, max_length=5000)
+    version: Optional[str] = Field(None, max_length=50)
+    use_case: Optional[str] = Field(None, max_length=255)
+    sector: Optional[str] = Field(None, max_length=255)
     questionnaire_responses: Optional[Dict[str, Any]] = None
 
 
@@ -31,6 +32,8 @@ class AISystemResponse(BaseModel):
     risk_level: Optional[RiskLevel]
     compliance_status: ComplianceStatus
     compliance_score: Optional[float] = None
+    questionnaire_responses: Optional[Dict[str, Any]] = None
+    checklist_progress: Optional[Dict[str, bool]] = None
     created_at: datetime
     updated_at: datetime
 
@@ -47,6 +50,7 @@ class AISystemSummarySchema(BaseModel):
     risk_level: Optional[RiskLevel]
     compliance_status: ComplianceStatus
     compliance_score: Optional[float] = None
+    checklist_progress: Optional[Dict[str, bool]] = None
     created_at: datetime
 
     class Config:
@@ -103,6 +107,13 @@ class NISTMapping(BaseModel):
     nist_risk_tier: str
 
 
+class ChecklistItemSchema(BaseModel):
+    id: str
+    label: str
+    article: Optional[str] = None
+    required: bool = True
+
+
 class RiskClassificationResponse(BaseModel):
     risk_level: RiskLevel
     confidence: float  # 0-1
@@ -110,6 +121,12 @@ class RiskClassificationResponse(BaseModel):
     requirements: List[str]
     next_steps: List[str]
     nist_mapping: Optional["NISTMapping"] = None
+    # The tier's checklist; the score is the share of required items done.
+    checklist: List[ChecklistItemSchema] = []
+    # Filled in when the result is saved to a system.
+    compliance_score: Optional[float] = None
+    compliance_status: Optional[ComplianceStatus] = None
+    checklist_progress: Optional[Dict[str, bool]] = None
 
 
 class RiskAssessmentResponse(BaseModel):

@@ -110,7 +110,8 @@ def test_generate_document_for_each_template(client, document_type):
     data = response.json()
     assert data["document_type"] == document_type
     assert data["ai_system_id"] == system_id
-    assert data["status"] == "generated"
+    # Without a reachable LLM the endpoint saves a labelled draft template.
+    assert data["status"] == ("draft" if data["is_template"] else "generated")
     assert data["title"]
     assert data["content"]
     assert data["id"] is not None

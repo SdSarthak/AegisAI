@@ -368,6 +368,35 @@ class _ExplainRateLimitConfig:
     TIMEOUT_SECONDS = 15.0
 
 
+EXPLAIN_UNAVAILABLE_DETAIL = (
+    "Explanations need the trained Guard classifier, which isn't installed on this server."
+)
+
+
+def explain_model_installed() -> bool:
+    """Whether the fine-tuned classifier the explainer loads is on disk.
+
+    Checks files only. SHAP, LIME and torch take hundreds of MB, so they are
+    imported only once this says yes.
+    """
+    import os
+
+    model_path = guard_config.CLASSIFIER_MODEL_PATH
+    has_weights = any(
+        os.path.exists(os.path.join(model_path, name))
+        for name in ("pytorch_model.bin", "model.safetensors")
+    )
+    return has_weights and os.path.exists(os.path.join(model_path, ".trained"))
+
+
+@router.get("/explain/available", tags=["LLM Guard"])
+def explain_available():
+    """Whether POST /guard/explain can work on this server."""
+    if explain_model_installed():
+        return {"available": True, "detail": None}
+    return {"available": False, "detail": EXPLAIN_UNAVAILABLE_DETAIL}
+
+
 @router.post(
     "/explain",
     response_model=ExplainResponse,
@@ -393,6 +422,13 @@ async def explain_prompt(
 ):
     """Return per-token attribution scores for the Guard's verdict."""
     import asyncio
+
+    # Check before importing the explainer, which pulls in the ML stack.
+    if not explain_model_installed():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=EXPLAIN_UNAVAILABLE_DETAIL,
+        )
 
     from app.modules.guard.explainer import (
         ExplainerUnavailable,

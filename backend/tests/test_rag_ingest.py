@@ -295,19 +295,19 @@ class TestRagIngest:
 
     def test_oversized_file_returns_413(self, client, mock_rag_user):
         """
-        10. Uploading a file exceeding RAG_MAX_FILE_SIZE_BYTES should return 413.
+        10. Uploading a file larger than RAG_MAX_UPLOAD_MB should return 413.
         """
         from app.core.config import settings
         with (
             patch(PATCH_AUTH, return_value=_mock_current_user()),
-            patch.object(settings, "RAG_MAX_FILE_SIZE_BYTES", 10)
+            patch.object(settings, "RAG_MAX_UPLOAD_MB", 1)
         ):
             response = client.post(
                 "/api/v1/rag/ingest",
-                files={"files": _make_pdf_upload("large.pdf", content=b"A" * 11)},
+                files={"files": _make_pdf_upload("large.pdf", content=b"A" * (1024 * 1024 + 1))},
             )
         assert response.status_code == 413
-        assert "exceeds the maximum size" in response.json()["detail"].lower()
+        assert response.json()["detail"] == "Files over 1 MB can't be uploaded here."
 
     def test_exceed_total_budget_returns_413(self, client, mock_rag_user):
         """

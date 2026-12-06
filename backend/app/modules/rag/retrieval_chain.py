@@ -9,6 +9,8 @@ import logging
 from importlib import import_module
 from typing import Any
 
+from langchain_core.retrievers import BaseRetriever
+
 from app.core.config import settings
 from app.core.telemetry import instrument_rag
 
@@ -144,6 +146,85 @@ def load_vector_store(user_id: int | None = None) -> Any:
     return loader(user_id=user_id)
 
 
+def load_shared_index() -> Any | None:
+    """Lazy wrapper around the read-only regulation index loader."""
+    from .shared_index import load_shared_index as loader
+
+    return loader()
+
+
+def stores_for_user(user_id: int | None = None) -> list[Any]:
+    """The user's own index (when they have one) followed by the shared regulation index.
+
+    Raises FileNotFoundError only when neither index exists.
+    """
+    try:
+        user_store = load_vector_store(user_id=user_id)
+    except FileNotFoundError:
+        user_store = None
+    return with_shared_index(user_store)
+
+
+def with_shared_index(user_store: Any | None) -> list[Any]:
+    """``user_store`` (if any) plus the shared regulation index.
+
+    Raises FileNotFoundError when there is neither.
+    """
+    stores = [user_store] if user_store is not None else []
+    shared = load_shared_index()
+    if shared is not None:
+        stores.append(shared)
+    if not stores:
+        raise FileNotFoundError(
+            "No document index found: upload documents, or build the shared "
+            "regulation index with `python -m scripts.build_shared_index`."
+        )
+    return stores
+
+
+def _embed_query(store: Any, query: str) -> list[float]:
+    embeddings = store.embedding_function
+    if hasattr(embeddings, "embed_query"):
+        return embeddings.embed_query(query)
+    return embeddings(query)
+
+
+def search_stores(stores: list[Any], query: str, k: int = 5) -> list[Any]:
+    """Top ``k`` chunks across several FAISS stores, best first.
+
+    The query is embedded once. All stores use the same embedding model and
+    LangChain's default L2 distance, so their scores are comparable and a
+    lower score is a closer match. A store that fails to search (for example
+    an index built with another model) is skipped rather than failing the query.
+    """
+    vector = _embed_query(stores[0], query)
+    scored: list[tuple[Any, float]] = []
+    for store in stores:
+        try:
+            scored.extend(store.similarity_search_with_score_by_vector(vector, k=k))
+        except Exception:
+            logger.exception("Search failed on one RAG index; using the others")
+    scored.sort(key=lambda pair: float(pair[1]))
+    return [document for document, _ in scored[:k]]
+
+
+class MergedRetriever(BaseRetriever):
+    """Retriever over a user's index and the shared regulation index together."""
+
+    stores: list
+    k: int = 5
+
+    def _get_relevant_documents(self, query: str, *, run_manager: Any = None) -> list[Any]:
+        return search_stores(self.stores, query, self.k)
+
+
+def retriever_for_stores(stores: list[Any], k: int = 5) -> Any:
+    """A retriever over ``stores``; a single store keeps its own retriever."""
+    if len(stores) == 1:
+        return stores[0].as_retriever(search_kwargs={"k": k})
+    return MergedRetriever(stores=stores, k=k)
+
+
 def get_rag_cache() -> Any:
     """Return the process-wide cache with a lazily loaded embedding model."""
     global _RAG_CACHE
@@ -186,9 +267,11 @@ def get_qa_chain(user_id: int | None = None):
 
         ChatOpenAI = LangChainChatOpenAI
 
-    vector_store = load_vector_store(user_id=user_id)
-    retriever = vector_store.as_retriever(search_kwargs={"k": 5})
-    embeddings_fn = _get_embeddings_fn(vector_store)
+    # Search the user's uploads and the shared regulation index together, so
+    # a user who has uploaded nothing still gets answers.
+    stores = stores_for_user(user_id=user_id)
+    retriever = retriever_for_stores(stores, k=5)
+    embeddings_fn = _get_embeddings_fn(stores[0])
 
     llm = ChatOpenAI(
         model=settings.LLM_MODEL,
