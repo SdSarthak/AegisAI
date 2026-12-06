@@ -9,14 +9,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Free hosted deployment ([docs/deployment.md](docs/deployment.md)). `render.yaml` deploys the `prod` branch to Render's free plan, with Neon Postgres and Groq, and Vercel serves the frontend. `staging` and `prod` are release branches that maintainers update from `main`.
 - `EMBEDDING_PROVIDER=huggingface` runs a Hugging Face embedding model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend, through fastembed (ONNX Runtime, no PyTorch). RAG then works without Ollama or a paid embeddings API.
 - `MLFLOW_ENABLED` (default `true`) turns MLflow logging of RAG queries on or off. Importing MLflow costs about 70 MB, so the hosted image turns it off.
-- `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
+- `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404. It also forwards `/api/*` and `/health` to the Render backend, so the hosted site and its API share one origin and need neither `VITE_API_BASE_URL` nor CORS settings.
 - A new design for every page, in light and dark themes, and a product website at `/` for signed-out visitors: a quick risk check, how it works, how data is handled, FAQ and pricing. Shared components live in `frontend/src/components/ui`, and `npm run check:design` finds leftover old style classes.
 
 ### Changed
 - Signed-in pages load on demand, so the website and sign-in pages download 110 KB of script instead of 487 KB (gzipped).
 - The risk assessment starts with the Article 5 prohibited practices and preselects nothing. A prohibited result lists next steps instead of a single checkbox.
-
-### Changed
 - The Guard intent classifier imports PyTorch, transformers and scikit-learn only when it loads or trains a fine-tuned model. The rule-based fallback, used when no model is installed, no longer loads them, which saves a few hundred MB of memory.
 
 ### Removed

@@ -32,23 +32,25 @@ To host staging too, add a second service to `render.yaml` with `branch: staging
 ### 2. Backend on Render
 
 1. Sign in at render.com with GitHub. No card is needed for the free plan.
-2. Click **New → Blueprint** and connect the `SdSarthak/AegisAI` repository, branch `main`. Render reads `render.yaml` and shows one service, `aegisai-api`.
+2. Click **New → Blueprint** and connect the `SdSarthak/AegisAI` repository, branch `main`. Render reads `render.yaml` and shows one service, `aegisai-api-prod`.
 3. Fill in the two values it asks for: `DATABASE_URL` (the Neon string) and `LLM_API_KEY` (the Groq key). `SECRET_KEY` is generated for you. Click **Apply**.
-4. The first build takes about 10 minutes. The service URL is shown at the top of its page, usually `https://aegisai-api.onrender.com` (Render adds a suffix if the name is taken).
-5. Check that `https://<service-url>/health` returns `"status": "healthy"`. Tables are created on the first start.
+4. The first build takes about 10 minutes. The service URL is shown at the top of its page. It should be `https://aegisai-api-prod.onrender.com`, the address `frontend/vercel.json` forwards to. If Render shows a different one, change both URLs in `frontend/vercel.json` to match. Don't use `https://aegisai-api.onrender.com`: it belongs to another project.
+5. Check that `https://aegisai-api-prod.onrender.com/health` returns `"status": "healthy"`. Tables are created on the first start.
 
 Never change `SECRET_KEY` after the first deploy. Doing so logs everyone out, and the FAISS indexes it signed stop loading.
 
 ### 3. Frontend on Vercel
 
+`frontend/vercel.json` forwards `/api/*` and `/health` to the Render service. The browser only ever talks to the Vercel site, so there is no API URL to configure and no CORS to set up. While the backend wakes from sleep, Vercel waits up to 120 seconds for it.
+
 In the Vercel project settings:
 
-1. **General → Root Directory:** `frontend`.
-2. **Environment Variables:** add `VITE_API_BASE_URL` = `https://<service-url>/api/v1` for **Production**.
-3. **Redeploy** the latest production deployment. Vite bakes the value in at build time.
-4. Optional: set **Git → Production Branch** to `prod`, so the frontend and backend release together.
+1. **Git:** connect the `SdSarthak/AegisAI` repository, and set **Production Branch** to `prod` so the frontend and backend release together.
+2. **General → Root Directory:** `frontend`.
+3. **Environment Variables:** leave `VITE_API_BASE_URL` unset, and delete it if you added it earlier. When it is set, the browser calls that URL directly instead of going through the forwarding.
+4. **Redeploy** the latest production deployment.
 
-The site's origin must match `FRONTEND_URL` and `CORS_ORIGINS` in `render.yaml`. If you use another domain, change both there.
+`FRONTEND_URL` in `render.yaml` is where the backend sends people back to after Google or GitHub sign-in. `CORS_ORIGINS` only matters if you set `VITE_API_BASE_URL`.
 
 ## Limits of the free setup
 
@@ -61,8 +63,8 @@ The site's origin must match `FRONTEND_URL` and `CORS_ORIGINS` in `render.yaml`.
 
 | Symptom | Fix |
 |---|---|
-| The browser console shows a CORS error | `CORS_ORIGINS` in `render.yaml` (or the service's environment in Render) must contain the site's exact origin. |
-| Login calls `/api/v1/...` on vercel.app and gets 404 | `VITE_API_BASE_URL` is missing in Vercel, or the site wasn't redeployed after you set it. |
+| Login on the Vercel site fails with 404 or `ROUTER_EXTERNAL_TARGET_ERROR` | The backend isn't running, or its URL differs from the one in `frontend/vercel.json`. Open `https://<vercel-site>/health`: it should show the backend's health JSON. |
+| The browser console shows a CORS error | `VITE_API_BASE_URL` is set in Vercel, so the browser calls the backend directly. Delete it and redeploy, or add the site's exact origin to `CORS_ORIGINS`. |
 | Refreshing a page like `/dashboard` gives 404 | The Vercel Root Directory isn't `frontend`, so `frontend/vercel.json` isn't used. |
 | The first request after a while is slow or fails | The service was asleep. Wait a minute and retry. |
 | The deploy fails with "Out of memory (used over 512Mi)" | Something loaded PyTorch: a fine-tuned Guard model, or `EMBEDDING_PROVIDER` set to something other than `huggingface`. |
