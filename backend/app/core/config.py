@@ -71,8 +71,10 @@ class Settings(BaseSettings):
     # separately if you rotate SECRET_KEY, or existing indexes stop loading.
     FAISS_INDEX_SIGNING_KEY: str = ""
     MLFLOW_TRACKING_URI: str = ""
+    # "ollama", "openai" or "huggingface" (local CPU model, no API key)
     EMBEDDING_PROVIDER: str = "ollama"
     EMBEDDINGS_MODEL: str = "nomic-embed-text"
+    LOCAL_EMBEDDINGS_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
     OPENAI_API_KEY: str = ""
     RAG_MAX_FILES_PER_REQUEST: int = 10

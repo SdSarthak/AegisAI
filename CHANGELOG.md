@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Free hosted deployment ([docs/deployment.md](docs/deployment.md)): `.github/workflows/deploy-backend.yml` deploys `main`, `staging` and `prod` to their own Hugging Face Space (dev, staging, production), with Neon Postgres and Groq.
+- `EMBEDDING_PROVIDER=huggingface` runs a sentence-transformers model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend. RAG then works without Ollama or a paid embeddings API.
+- `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
+
+### Fixed
+- RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`.
+
 ## [0.2.0] — 2026-12-01
 
 Everything since 0.1.0, most of it contributed during GSSoC 2026 (May–August 2026), plus the post-program cleanup.

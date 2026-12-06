@@ -30,7 +30,7 @@ By participating, you agree to our [Code of Conduct](CODE_OF_CONDUCT.md). Be kin
 3. **Fork** the repo and create a branch from the latest `main`: `git checkout -b feat/short-description`
 4. **Build** your change (see [Development Setup](#development-setup)).
 5. **Test** it: `cd backend && pytest`, and for frontend changes `cd frontend && npm run lint && npm run build`.
-6. **Open a PR** against `main`, fill in the PR template and link the issue (`Closes #123`).
+6. **Open a PR** against `main`, fill in the PR template and link the issue (`Closes #123`). Don't target `staging` or `prod`: those are release branches that maintainers update from `main` ([deployment](docs/deployment.md)).
 
 Small fixes (typos, broken links, obvious one-line bugs) don't need an issue or an assignment. Just open the PR.
 
