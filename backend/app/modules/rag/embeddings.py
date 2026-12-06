@@ -5,8 +5,34 @@ and query processing, preventing embedding space incompatibility.
 """
 
 from functools import lru_cache
+from typing import List
+
+from langchain_core.embeddings import Embeddings
 
 from app.core.config import settings
+
+
+class LocalEmbeddings(Embeddings):
+    """Sentence-transformers model run on the CPU, inside the backend process.
+
+    Needs no API key or separate server, so it suits free hosting where
+    Ollama is not available and the LLM provider (e.g. Groq) has no
+    embeddings endpoint.
+    """
+
+    def __init__(self, model_name: str):
+        from sentence_transformers import SentenceTransformer
+
+        self._model = SentenceTransformer(model_name, device="cpu")
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        vectors = self._model.encode(
+            list(texts), normalize_embeddings=True, convert_to_numpy=True
+        )
+        return vectors.tolist()
+
+    def embed_query(self, text: str) -> List[float]:
+        return self.embed_documents([text])[0]
 
 
 @lru_cache(maxsize=1)
@@ -28,5 +54,7 @@ def get_embeddings():
         if base.endswith("/v1"):
             base = base[:-3]
         return OllamaEmbeddings(model=settings.EMBEDDINGS_MODEL, base_url=base)
+    elif provider == "huggingface":
+        return LocalEmbeddings(settings.LOCAL_EMBEDDINGS_MODEL)
     else:
         raise ValueError(f"Unknown embedding provider: {provider}")

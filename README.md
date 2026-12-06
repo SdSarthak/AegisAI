@@ -152,6 +152,10 @@ LLM_BASE_URL=http://host.docker.internal:11434/v1
 
 See [Getting Started](https://github.com/SdSarthak/AegisAI/blob/main/docs/getting-started.md) for all provider options.
 
+### Hosting it for free
+
+[docs/deployment.md](docs/deployment.md) deploys the backend to Hugging Face Spaces and the frontend to Vercel, with a Neon database and a Groq LLM. All four have free tiers that need no credit card. Pushes to `main`, `staging` and `prod` deploy the dev, staging and production environments.
+
 ---
 
 ## Environment Variables
