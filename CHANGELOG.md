@@ -28,6 +28,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
 
 ### Fixed
+- Signing in failed when the email was capitalised differently from sign-up, for example `John@…` typed on a phone, and an email entered with capitals in the domain could never sign in as typed. Emails are now saved in lowercase and matched without regard to case, so accounts saved earlier keep working, and the same address can no longer be registered twice in different cases.
+- The first request after the hosted database had been idle for a few minutes could fail, because Neon closes idle connections. PostgreSQL connections are now checked before use and replaced after 5 minutes.
 - Every RAG query failed with "LangChain RetrievalQA is unavailable in this environment". `langchain.chains` exports `RetrievalQA` lazily, so the fallback shim was installed before the real class loaded and shadowed it.
 - The Groq examples used `llama-3.3-70b-versatile`, which Groq has retired. They now use `openai/gpt-oss-20b`.
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
