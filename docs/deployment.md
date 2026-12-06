@@ -94,8 +94,8 @@ When `https://<hf-user>-aegisai-api-dev.hf.space/health` returns `"status": "hea
 
 | Symptom | Fix |
 |---|---|
-| The workflow says "HF_TOKEN is not set" | Add the `HF_TOKEN` repository secret. |
-| The workflow fails with "`DATABASE_URL` is not set for the 'staging' environment" | Add that secret to the named GitHub environment. |
+| The workflow says "HF_TOKEN or this environment's DATABASE_URL is not set" | Add the `HF_TOKEN` repository secret, or `DATABASE_URL` in that GitHub environment. Environments without one are skipped, so you can set up production first and dev/staging later. |
+| The workflow fails with "`SECRET_KEY` is not set" | Add `SECRET_KEY` to that GitHub environment. |
 | The browser console shows a CORS error | `FRONTEND_URL` for that environment must match the site's origin exactly. Redeploy after changing it. |
 | Login reaches `/api/v1/...` on vercel.app and gets 404 | `VITE_API_BASE_URL` is missing for that Vercel environment, or the site wasn't redeployed after setting it. |
 | Refreshing a page like `/dashboard` gives 404 | The Vercel Root Directory isn't `frontend`, so `frontend/vercel.json` isn't used. |

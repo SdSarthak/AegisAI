@@ -4,7 +4,8 @@ name: Deploy backend
 #   main    -> dev         (every merge)
 #   staging -> staging     (promote with a PR main -> staging)
 #   prod    -> production  (promote with a PR staging -> prod)
-# Setup and secrets: docs/deployment.md. Until HF_TOKEN is set this is a no-op.
+# Setup and secrets: docs/deployment.md. An environment is skipped until both
+# HF_TOKEN and its DATABASE_URL are set, so you can start with production only.
 on:
   push:
     branches: [main, staging, prod]
@@ -32,25 +33,25 @@ jobs:
       url: ${{ steps.deploy.outputs.url }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
-      - name: Skip until Hugging Face is configured
-        if: env.HF_TOKEN == ''
-        run: echo "::notice::HF_TOKEN is not set, so nothing was deployed. See docs/deployment.md."
+      - name: Skip until this environment is configured
+        if: env.HF_TOKEN == '' || env.DATABASE_URL == ''
+        run: echo "::notice::HF_TOKEN or this environment's DATABASE_URL is not set, so nothing was deployed. See docs/deployment.md."
 
       - uses: actions/checkout@v4
-        if: env.HF_TOKEN != ''
+        if: env.HF_TOKEN != '' && env.DATABASE_URL != ''
 
       - uses: actions/setup-python@v5
-        if: env.HF_TOKEN != ''
+        if: env.HF_TOKEN != '' && env.DATABASE_URL != ''
         with:
           python-version: "3.11"
 
       - name: Deploy to Hugging Face Space
         id: deploy
-        if: env.HF_TOKEN != ''
+        if: env.HF_TOKEN != '' && env.DATABASE_URL != ''
         env:
           DEPLOY_ENV: ${{ github.ref_name == 'prod' && 'production' || (github.ref_name == 'staging' && 'staging' || 'dev') }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
