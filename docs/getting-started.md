@@ -175,7 +175,7 @@ Ollama runs separately on your machine; the backend connects to it via `LLM_BASE
 | Provider | Cost | Setup |
 |---|---|---|
 | **Ollama** (local) | Free | `LLM_API_KEY=ollama`, `LLM_BASE_URL=http://localhost:11434/v1` |
-| **Groq** (cloud, free tier) | Free tier | `LLM_API_KEY=gsk_...`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=llama-3.3-70b-versatile` |
+| **Groq** (cloud, free tier) | Free tier | `LLM_API_KEY=gsk_...`, `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=openai/gpt-oss-20b` |
 | **OpenAI** | Paid | `LLM_API_KEY=sk-...` (leave `LLM_BASE_URL` empty) |
 | **Together AI** | Free trial | `LLM_API_KEY=...`, `LLM_BASE_URL=https://api.together.xyz/v1` |
 

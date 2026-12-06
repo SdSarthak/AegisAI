@@ -154,7 +154,7 @@ See [Getting Started](https://github.com/SdSarthak/AegisAI/blob/main/docs/gettin
 
 ### Hosting it for free
 
-[docs/deployment.md](docs/deployment.md) deploys the backend to Hugging Face Spaces and the frontend to Vercel, with a Neon database and a Groq LLM. All four have free tiers that need no credit card. Pushes to `main`, `staging` and `prod` deploy the dev, staging and production environments.
+[docs/deployment.md](docs/deployment.md) runs the backend on Render's free plan and the frontend on Vercel, with a Neon database and a Groq LLM. All four have free tiers that need no credit card. Contributors work on `main`; maintainers release to production by merging into `prod`.
 
 ---
 

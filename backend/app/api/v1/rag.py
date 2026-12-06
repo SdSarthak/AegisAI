@@ -746,6 +746,8 @@ def query_knowledge_base(
         db.refresh(feedback)
 
         try:
+            if not settings.MLFLOW_ENABLED:
+                raise LookupError("MLflow query tracking is disabled")
             from app.modules.rag.ml_flow import log_query
 
             log_query(

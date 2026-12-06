@@ -37,7 +37,13 @@ class _RetrievalQAShim:
 
 try:
     _chains_module = import_module("langchain.chains")
-    _chains_module.__dict__.setdefault("RetrievalQA", _RetrievalQAShim)
+    try:
+        # langchain.chains exports its classes lazily through __getattr__, so
+        # RetrievalQA is not in the module dict yet. Resolve it first; only a
+        # failed import may install the shim, or it would shadow the real class.
+        getattr(_chains_module, "RetrievalQA")
+    except Exception:
+        _chains_module.__dict__["RetrievalQA"] = _RetrievalQAShim
 except Exception:
     pass
 

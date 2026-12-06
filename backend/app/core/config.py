@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # separately if you rotate SECRET_KEY, or existing indexes stop loading.
     FAISS_INDEX_SIGNING_KEY: str = ""
     MLFLOW_TRACKING_URI: str = ""
+    # Log RAG queries to MLflow. Importing mlflow costs ~70 MB, so the
+    # 512 MB hosted image turns it off.
+    MLFLOW_ENABLED: bool = True
     # "ollama", "openai" or "huggingface" (local CPU model, no API key)
     EMBEDDING_PROVIDER: str = "ollama"
     EMBEDDINGS_MODEL: str = "nomic-embed-text"
