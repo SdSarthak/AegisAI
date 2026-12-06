@@ -7,9 +7,11 @@ import {
   FileText,
   ShieldCheck,
   MessageCircleQuestion,
+  Library,
   BarChart3,
   LogOut,
   Menu,
+  Settings,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -43,6 +45,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
     items: [
       { name: 'Prompt guard', href: '/guard', icon: ShieldCheck },
       { name: 'Ask the regulation', href: '/rag-chat', icon: MessageCircleQuestion },
+      { name: 'Library', href: '/library', icon: Library },
     ],
   },
   { label: 'Report', items: [{ name: 'Analytics', href: '/analytics', icon: BarChart3 }] },
@@ -153,6 +156,15 @@ function UserMenu() {
             {user?.email && user.full_name && <p className="meta truncate">{user.email}</p>}
           </div>
           <div className="my-1 border-t border-line" />
+          <Link
+            to="/settings"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-ink hover:bg-surface-2"
+          >
+            <Settings className="h-4 w-4 text-muted" aria-hidden="true" />
+            Settings
+          </Link>
           <button
             type="button"
             role="menuitem"

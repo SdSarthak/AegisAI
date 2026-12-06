@@ -263,7 +263,18 @@ def change_password(
     current_user.token_version += 1
     current_user = db.merge(current_user)
     db.commit()
-    return {"message": "Password updated successfully"}
+    # The new token_version signs out every session. The one that made the
+    # change gets a new token, so it carries on without signing in again.
+    access_token = create_access_token(
+        data={"sub": str(current_user.id)},
+        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        token_version=current_user.token_version,
+    )
+    return {
+        "message": "Password updated successfully",
+        "access_token": access_token,
+        "token_type": "bearer",
+    }
 
 
 # ── Password reset ───────────────────────────────────────────────────────────

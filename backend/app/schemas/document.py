@@ -72,6 +72,19 @@ class DocumentRegenerateRequest(BaseModel):
     reason: Optional[str] = PydanticField(None, max_length=500)
 
 
+class SharedDocumentResponse(BaseModel):
+    """What a share link shows to anyone who has it: the text, not internal ids or paths."""
+
+    title: str
+    document_type: DocumentType
+    content: Optional[str]
+    version: str
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class DocumentGenerateRequest(BaseModel):
     """Request to generate a compliance document."""
 

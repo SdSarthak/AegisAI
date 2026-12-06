@@ -211,6 +211,62 @@ class TestStreamRagAnswer:
         assert row.source_chunks == ["doc.pdf"]
 
     @pytest.mark.asyncio
+    async def test_records_the_question_in_the_users_history(self, db_session):
+        from app.models.rag_feedback import RAGFeedback
+        from app.models.rag_query import RagQuery
+        from app.models.user import User
+
+        user = User(email="stream-history@example.com", hashed_password="x")
+        db_session.add(user)
+        db_session.commit()
+
+        retriever = _FakeRetriever(
+            [_FakeDoc("a", {"source": "one.pdf"}), _FakeDoc("b", {"source": "two.pdf"})]
+        )
+        events = []
+        async for frame in streaming.stream_rag_answer(
+            question="What is a provider?",
+            retriever=retriever,
+            llm=_FakeLLM(["A provider ", "places it on the market."]),
+            db=db_session,
+            model_name=settings.LLM_MODEL,
+            user_id=user.id,
+        ):
+            events.extend(_parse_sse(frame))
+
+        rows = db_session.query(RagQuery).filter(RagQuery.user_id == user.id).all()
+        assert len(rows) == 1
+        answer = "A provider places it on the market."
+        assert rows[0].question_hash == hashlib.sha256(b"What is a provider?").hexdigest()
+        assert rows[0].question_length == len("What is a provider?")
+        assert rows[0].answer_hash == hashlib.sha256(answer.encode("utf-8")).hexdigest()
+        assert rows[0].answer_length == len(answer)
+        assert rows[0].source_count == 2
+
+        # The history row matches the feedback row, so votes can be traced to it
+        feedback = db_session.get(RAGFeedback, events[0]["data"]["answer_id"])
+        assert (feedback.question_hash, feedback.answer_hash) == (
+            rows[0].question_hash,
+            rows[0].answer_hash,
+        )
+
+    @pytest.mark.asyncio
+    async def test_failed_answer_is_not_recorded_in_history(self, db_session):
+        from app.models.rag_query import RagQuery
+
+        async for _ in streaming.stream_rag_answer(
+            question="q",
+            retriever=_FakeRetriever([_FakeDoc("c", {"source": "x"})]),
+            llm=_FakeLLM(["never"], raise_after=0),
+            db=db_session,
+            model_name=settings.LLM_MODEL,
+            user_id=987654,
+        ):
+            pass
+
+        assert db_session.query(RagQuery).filter(RagQuery.user_id == 987654).count() == 0
+
+    @pytest.mark.asyncio
     async def test_client_disconnect_closes_llm_iter(self, db_session):
         retriever = _FakeRetriever([_FakeDoc("c", {"source": "x"})])
         llm = _FakeLLM(["one ", "two ", "three ", "four ", "five"])

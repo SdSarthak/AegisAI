@@ -1,10 +1,13 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { Save, X } from 'lucide-react'
 import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { markdown } from '@codemirror/lang-markdown'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import api from '../services/api'
+import { apiErrorMessage } from '../utils/apiError'
+import { DOCUMENT_PREVIEW_CLASSES } from '../utils/markdown'
+import { notify } from '../utils/toast'
 
 interface DocumentEditorProps {
   documentId: number
@@ -15,6 +18,12 @@ interface DocumentEditorProps {
   title?: string
   /** Muted line under the heading, such as the AI system */
   subtitle?: string
+  /**
+   * Extra toolbar buttons, shown before Save (export, share). Pass a function
+   * to get `flush`: it saves any typing the server doesn't have yet and
+   * resolves to false when that save fails.
+   */
+  actions?: ReactNode | ((flush: () => Promise<boolean>) => ReactNode)
 }
 
 const token = (name: string, alpha = 1) => `rgb(var(--${name}) / ${alpha})`
@@ -80,35 +89,6 @@ const EDITOR_THEME = EditorView.theme({
 
 const EDITOR_EXTENSIONS = [markdown(), EditorView.lineWrapping]
 
-/*
- * Markdown preview typography. There is no typography plugin, so the rules
- * live here. Headings in ink, links in brand, code on surface-2.
- */
-const PREVIEW_CLASSES = [
-  'mx-auto max-w-[72ch] break-words text-[0.9375rem] leading-7 text-ink',
-  '[&>*:first-child]:mt-0',
-  '[&_h1]:mb-4 [&_h1]:mt-10 [&_h1]:font-display [&_h1]:text-[1.5rem] [&_h1]:font-semibold [&_h1]:leading-tight [&_h1]:text-ink [&_h1]:[font-stretch:115%]',
-  '[&_h2]:mb-3 [&_h2]:mt-9 [&_h2]:border-b [&_h2]:border-line [&_h2]:pb-2 [&_h2]:font-display [&_h2]:text-[1.1875rem] [&_h2]:font-semibold [&_h2]:leading-snug [&_h2]:text-ink [&_h2]:[font-stretch:115%]',
-  '[&_h3]:mb-2 [&_h3]:mt-7 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-ink',
-  '[&_h4]:mb-2 [&_h4]:mt-6 [&_h4]:font-semibold [&_h4]:text-ink',
-  '[&_h5]:mb-2 [&_h5]:mt-6 [&_h5]:font-semibold [&_h5]:text-ink',
-  '[&_h6]:mb-2 [&_h6]:mt-6 [&_h6]:font-semibold [&_h6]:text-muted',
-  '[&_p]:my-3',
-  '[&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6',
-  '[&_li]:my-1 [&_li]:pl-1 [&_li::marker]:text-muted [&_li>ol]:my-1 [&_li>ul]:my-1',
-  '[&_a]:font-medium [&_a]:text-brand [&_a]:underline [&_a]:underline-offset-[3px] [&_a:hover]:text-brand-hover',
-  '[&_strong]:font-semibold [&_strong]:text-ink',
-  '[&_code]:rounded [&_code]:bg-surface-2 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.8125rem]',
-  '[&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-line [&_pre]:bg-surface-2 [&_pre]:p-4 [&_pre]:text-[0.8125rem] [&_pre]:leading-6',
-  '[&_pre_code]:bg-transparent [&_pre_code]:p-0',
-  '[&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-line-strong [&_blockquote]:pl-4 [&_blockquote]:text-muted',
-  '[&_hr]:my-8 [&_hr]:border-line',
-  '[&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:text-sm',
-  '[&_th]:border-b [&_th]:border-line-strong [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold',
-  '[&_td]:border-b [&_td]:border-line [&_td]:px-3 [&_td]:py-2 [&_td]:align-top',
-  '[&_img]:max-w-full',
-].join(' ')
-
 export default function DocumentEditor({
   documentId,
   initialContent,
@@ -116,35 +96,53 @@ export default function DocumentEditor({
   onClose,
   title,
   subtitle,
+  actions,
 }: DocumentEditorProps) {
   const [content, setContent] = useState(initialContent)
   const [showPreview, setShowPreview] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // The text the server has: what the editor opened with, then each save
+  const savedRef = useRef(initialContent)
+  // The latest typing and save callback, for the save when the editor closes
+  const contentRef = useRef(content)
+  const onSaveRef = useRef(onSave)
+  useEffect(() => {
+    contentRef.current = content
+    onSaveRef.current = onSave
+  }, [content, onSave])
   const previewHtml = useMemo(
     () => DOMPurify.sanitize(marked.parse(content, { async: false }) as string),
     [content]
   )
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     setIsSaving(true)
     setSaveError(null)
     try {
       await api.put(`/documents/${documentId}`, { content })
+      savedRef.current = content
       onSave?.(content)
+      return true
     } catch (error) {
-      console.error('Save failed:', error)
-      setSaveError(
-        error instanceof Error ? error.message : 'Failed to save changes'
-      )
+      setSaveError(apiErrorMessage(error, 'Your changes couldn’t be saved. Try again.'))
+      return false
+    } finally {
+      setIsSaving(false)
     }
-    setIsSaving(false)
   }, [content, documentId, onSave])
+
+  /** Save now when there is typing the server doesn't have yet. */
+  const flush = useCallback(
+    () => (content === savedRef.current ? Promise.resolve(true) : handleSave()),
+    [content, handleSave]
+  )
 
   // Auto-save after 2 seconds
   useEffect(() => {
-    if (content === initialContent) return
+    if (content === savedRef.current) return
 
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
 
@@ -155,7 +153,19 @@ export default function DocumentEditor({
     return () => {
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
     }
-  }, [content, handleSave, initialContent])
+  }, [content, handleSave])
+
+  // Closing within the autosave delay would drop the last typing: save it on the way out
+  useEffect(() => {
+    return () => {
+      const pending = contentRef.current
+      if (pending === savedRef.current) return
+      api
+        .put(`/documents/${documentId}`, { content: pending })
+        .then(() => onSaveRef.current?.(pending))
+        .catch(() => notify.error('Your last changes couldn’t be saved. Open the document to check it.'))
+    }
+  }, [documentId])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
@@ -193,9 +203,10 @@ export default function DocumentEditor({
           ) : (
             isSaving && <span className="meta">Saving…</span>
           )}
+          {typeof actions === 'function' ? actions(flush) : actions}
           <button
             type="button"
-            onClick={handleSave}
+            onClick={() => handleSave()}
             disabled={isSaving}
             className="btn-primary btn-sm"
           >
@@ -221,7 +232,7 @@ export default function DocumentEditor({
         {showPreview ? (
           <div className="px-5 py-8 sm:px-10">
             {content.trim() ? (
-              <div className={PREVIEW_CLASSES} dangerouslySetInnerHTML={{ __html: previewHtml }} />
+              <div className={DOCUMENT_PREVIEW_CLASSES} dangerouslySetInnerHTML={{ __html: previewHtml }} />
             ) : (
               <p className="mx-auto max-w-[72ch] text-muted">Nothing to preview yet.</p>
             )}

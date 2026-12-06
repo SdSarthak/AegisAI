@@ -70,7 +70,7 @@ def mock_rag_modules():
     guard_module = types.ModuleType("app.modules.guard.llm_guard")
 
     class MockGuard:
-        def guard(self, text):
+        def guard(self, text, call_llm=True):
             return {
                 "decision": "ALLOW",
                 "sanitized_prompt": text,

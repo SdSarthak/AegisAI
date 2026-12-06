@@ -467,6 +467,7 @@ def get_classification_history(
 
     history = [
         {
+            "system_id": system.id,
             "system_name": system.name,
             "risk_level": assessment.risk_level,
             "timestamp": assessment.assessed_at,

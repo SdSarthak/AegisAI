@@ -8,6 +8,7 @@ import { notify } from '../utils/toast'
 import { RISK, riskMeta, type RiskLevel } from '../utils/risk'
 import ComplianceChecklist, { type ChecklistItem } from '../components/ComplianceChecklist'
 import CopyButton from '../components/CopyButton'
+import ClassificationExtras from '../components/ClassificationExtras'
 import { ErrorState, PageHeader, ProgressBar, Stamp, type Crumb } from '../components/ui'
 
 interface ClassificationResult {
@@ -797,6 +798,7 @@ export default function Classification() {
         subtitle={result ? undefined : 'Plain questions, no legal jargon. You can change your answers later.'}
       />
       {result ? renderResult(result) : renderStep(current)}
+      {!result && <ClassificationExtras />}
     </div>
   )
 }

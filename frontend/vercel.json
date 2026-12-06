@@ -2,6 +2,7 @@
   "rewrites": [
     { "source": "/api/:path(.*)", "destination": "https://aegisai-api-prod.onrender.com/api/:path" },
     { "source": "/health", "destination": "https://aegisai-api-prod.onrender.com/health" },
+    { "source": "/badge/:path(.*)", "destination": "https://aegisai-api-prod.onrender.com/badge/:path" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

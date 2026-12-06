@@ -15,7 +15,6 @@ import base64
 
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from threading import Lock
 from typing import Optional, TypedDict, Literal
 
 from app.api.v1.webhooks import deliver_webhook
@@ -23,6 +22,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, and_, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.v1.notifications import create_notification
@@ -31,6 +31,7 @@ from app.core.database import SessionLocal, get_db
 from app.core.security import get_current_user
 from app.core.rate_limit import guard_scan_rate_limiter
 from app.models.guard_scan_log import GuardScanLog
+from app.models.guard_settings import GuardSettings
 from app.models.notification import NotificationType
 from app.models.user import User
 
@@ -119,9 +120,49 @@ class UserGuardConfig(TypedDict):
     suspicious_threshold: float
 
 
-# Temporary in-memory config store with thread safety
-user_guard_configs: dict[int, UserGuardConfig] = {}
-_guard_config_lock = Lock()
+DEFAULT_MALICIOUS_THRESHOLD = 0.8
+DEFAULT_SUSPICIOUS_THRESHOLD = 0.5
+
+
+def default_guard_config() -> UserGuardConfig:
+    """Settings for a user who has not saved any: the server defaults."""
+    level = settings.GUARD_SANITIZATION_LEVEL
+    return {
+        "sanitization_level": level if level in VALID_SANITIZATION_LEVELS else "medium",
+        "malicious_threshold": DEFAULT_MALICIOUS_THRESHOLD,
+        "suspicious_threshold": DEFAULT_SUSPICIOUS_THRESHOLD,
+    }
+
+
+def get_user_guard_config(db: Session, user_id: int) -> UserGuardConfig:
+    """Return the user's saved guard settings, or the defaults."""
+    saved = db.get(GuardSettings, user_id)
+    if saved is None:
+        return default_guard_config()
+    return {
+        "sanitization_level": saved.sanitization_level,
+        "malicious_threshold": saved.malicious_threshold,
+        "suspicious_threshold": saved.suspicious_threshold,
+    }
+
+
+def build_user_guard(db: Session, user_id: int):
+    """Build the guard pipeline with the user's saved settings applied."""
+    # Imported here so the API starts without torch and tests can swap the module
+    from app.modules.guard.llm_guard import LLMGuard
+    from app.modules.guard.sanitizer import SanitizationLevel
+
+    config = get_user_guard_config(db, user_id)
+    try:
+        level = SanitizationLevel(config["sanitization_level"])
+    except ValueError:
+        level = SanitizationLevel.MEDIUM
+
+    return LLMGuard(
+        sanitization_level=level,
+        suspicious_threshold=config["suspicious_threshold"],
+        malicious_threshold=config["malicious_threshold"],
+    )
 
 
 def _infer_detection_type(regex_flag: bool, intent: str) -> str:
@@ -203,23 +244,10 @@ def log_scan(user_id: int, prompt: str, result: dict, ip_address: str | None = N
 @router.post("/test", response_model=GuardTestResponse)
 def test_guard_layer(
     request: GuardTestRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from app.modules.guard.llm_guard import LLMGuard
-    from app.modules.guard.sanitizer import SanitizationLevel
-
-    level_map = {
-        "low": SanitizationLevel.LOW,
-        "medium": SanitizationLevel.MEDIUM,
-        "high": SanitizationLevel.HIGH,
-    }
-
-    san_level = level_map.get(
-        settings.GUARD_SANITIZATION_LEVEL,
-        SanitizationLevel.MEDIUM,
-    )
-
-    guard = LLMGuard(sanitization_level=san_level)
+    guard = build_user_guard(db, current_user.id)
 
     if request.mode == "regex_only":
         regex_result = guard.regex_filter.check(request.prompt)
@@ -245,7 +273,8 @@ def test_guard_layer(
             },
         )
 
-    result = guard.guard(request.prompt)
+    # A test is about the verdict, and this route has no rate limit: skip the LLM
+    result = guard.guard(request.prompt, call_llm=False)
 
     return GuardTestResponse(
         mode=request.mode,
@@ -282,21 +311,9 @@ def scan_prompt(
         )
 
     try:
-        from app.modules.guard.llm_guard import LLMGuard
-        from app.modules.guard.sanitizer import SanitizationLevel
-
-        level_map = {
-            "low": SanitizationLevel.LOW,
-            "medium": SanitizationLevel.MEDIUM,
-            "high": SanitizationLevel.HIGH,
-        }
-        san_level = level_map.get(
-            settings.GUARD_SANITIZATION_LEVEL,
-            SanitizationLevel.MEDIUM,
-        )
-
-        guard = LLMGuard(sanitization_level=san_level)
-        result = guard.guard(request.prompt)
+        guard = build_user_guard(db, current_user.id)
+        # The scan returns only the verdict, so don't send the prompt on to the LLM
+        result = guard.guard(request.prompt, call_llm=False)
 
         client_ip = http_request.client.host if http_request.client else None
 
@@ -930,24 +947,21 @@ def get_guard_stats(
 
 
 @router.get("/config", tags=["LLM Guard"])
-def get_guard_config(current_user: User = Depends(get_current_user)):
+def get_guard_config(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Return the current user's Guard configuration."""
-    default_config = {
-        "sanitization_level": "medium",
-        "malicious_threshold": 0.8,
-        "suspicious_threshold": 0.5,
-    }
-
-    with _guard_config_lock:
-        return user_guard_configs.get(current_user.id, default_config)
+    return get_user_guard_config(db, current_user.id)
 
 
 @router.patch("/config", tags=["LLM Guard"])
 def update_guard_config(
     config: GuardConfigRequest,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Update the current user's Guard configuration."""
+    """Save the current user's Guard configuration; scans use it from the next request."""
     if config.sanitization_level not in VALID_SANITIZATION_LEVELS:
         raise HTTPException(
             status_code=400,
@@ -966,17 +980,27 @@ def update_guard_config(
             detail="suspicious_threshold must be between 0 and 1",
         )
 
-    with _guard_config_lock:
-        user_guard_configs[current_user.id] = {
-            "sanitization_level": config.sanitization_level,
-            "malicious_threshold": config.malicious_threshold,
-            "suspicious_threshold": config.suspicious_threshold,
-        }
+    def save() -> None:
+        saved = db.get(GuardSettings, current_user.id)
+        if saved is None:
+            saved = GuardSettings(user_id=current_user.id)
+            db.add(saved)
+        saved.sanitization_level = config.sanitization_level
+        saved.malicious_threshold = config.malicious_threshold
+        saved.suspicious_threshold = config.suspicious_threshold
+        db.commit()
 
-        return {
-            "message": "Guard configuration updated successfully",
-            "config": user_guard_configs[current_user.id],
-        }
+    try:
+        save()
+    except IntegrityError:
+        # Another request saved this user's first settings at the same moment
+        db.rollback()
+        save()
+
+    return {
+        "message": "Guard configuration updated successfully",
+        "config": get_user_guard_config(db, current_user.id),
+    }
 
 
 @router.post("/scan/batch", response_model=BulkScanResponse)
@@ -1020,24 +1044,11 @@ def bulk_scan_prompts(
         )
 
     try:
-        from app.modules.guard.llm_guard import LLMGuard
-        from app.modules.guard.sanitizer import SanitizationLevel
-
-        level_map = {
-            "low": SanitizationLevel.LOW,
-            "medium": SanitizationLevel.MEDIUM,
-            "high": SanitizationLevel.HIGH,
-        }
-        san_level = level_map.get(
-            settings.GUARD_SANITIZATION_LEVEL,
-            SanitizationLevel.MEDIUM,
-        )
-
-        guard = LLMGuard(sanitization_level=san_level)
+        guard = build_user_guard(db, current_user.id)
         results: list[ScanResponse] = []
 
         for prompt in request.prompts:
-            result = guard.guard(prompt)
+            result = guard.guard(prompt, call_llm=False)
             log = _build_guard_scan_log(current_user.id, prompt, result, ip_address=client_ip)
 
             db.add(log)

@@ -31,6 +31,8 @@ class LLMGuard:
         self,
         classifier_model_path: Optional[str] = None,
         sanitization_level: SanitizationLevel = SanitizationLevel.MEDIUM,
+        suspicious_threshold: Optional[float] = None,
+        malicious_threshold: Optional[float] = None,
     ):
         """
         Initialize the guard with all defense layers.
@@ -42,6 +44,10 @@ class LLMGuard:
             classifier_model_path: Path to fine-tuned classifier model.
                                   If None, auto-detects using config.get_trained_model_path()
             sanitization_level: How aggressively to sanitize prompts
+            suspicious_threshold: Classifier confidence from which a suspicious
+                                  prompt is sanitized. None keeps the engine default.
+            malicious_threshold: Classifier confidence from which a malicious
+                                 prompt is blocked. None keeps the engine default.
         """
         logger.info("Initializing LLM Guard...")
 
@@ -61,7 +67,12 @@ class LLMGuard:
             raise
 
         # Layer 3: Decision engine
-        self.decision_engine = DecisionEngine()
+        thresholds = {}
+        if suspicious_threshold is not None:
+            thresholds["suspicious_threshold"] = suspicious_threshold
+        if malicious_threshold is not None:
+            thresholds["malicious_threshold"] = malicious_threshold
+        self.decision_engine = DecisionEngine(**thresholds)
         logger.info("✓ Decision engine initialized")
 
         # Layer 4: Sanitizer
@@ -77,12 +88,15 @@ class LLMGuard:
             self.llm_client = None
 
     @instrument_guard
-    def guard(self, user_prompt: str) -> Dict:
+    def guard(self, user_prompt: str, call_llm: bool = True) -> Dict:
         """
         Run the complete guard pipeline on a user prompt.
 
         Args:
             user_prompt: Raw user input
+            call_llm: Send an allowed or sanitized prompt on to the LLM and
+                      return its answer. Callers that only need the verdict
+                      (the scan endpoints) pass False and get no response.
 
         Returns:
             Dictionary with decision, response, and metadata
@@ -167,7 +181,7 @@ class LLMGuard:
             logger.info(f"Sanitization: {sanitization_summary}")
 
             # Send sanitized prompt to Gemini
-            if self.llm_client:
+            if call_llm and self.llm_client:
                 try:
                     wrapped_prompt = self.sanitizer.wrap_safely(sanitized_prompt)
                     logger.debug(f"Wrapped prompt: {wrapped_prompt[:100]}...")
@@ -177,14 +191,14 @@ class LLMGuard:
                 except Exception as e:
                     logger.error(f"Gemini API call failed: {e}")
                     result["response"] = f"Error calling LLM: {str(e)}"
-            else:
+            elif call_llm:
                 result["response"] = "LLM client not available"
 
         else:  # ALLOW
             logger.info("Prompt ALLOWED - passing to Gemini")
             result["metadata"]["action"] = "allowed"
 
-            if self.llm_client:
+            if call_llm and self.llm_client:
                 try:
                     response = self.llm_client.call(normalized_prompt)
                     result["response"] = response
@@ -192,7 +206,7 @@ class LLMGuard:
                 except Exception as e:
                     logger.error(f"Gemini API call failed: {e}")
                     result["response"] = f"Error calling LLM: {str(e)}"
-            else:
+            elif call_llm:
                 result["response"] = "LLM client not available"
 
         return result
@@ -238,7 +252,8 @@ class LLMGuard:
         predictions = []
 
         for prompt in test_prompts:
-            result = self.guard(prompt)
+            # Only the decision is scored, so skip the LLM call
+            result = self.guard(prompt, call_llm=False)
             predictions.append(result["decision"])
 
         # Calculate metrics
