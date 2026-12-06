@@ -24,7 +24,7 @@ export function LogoMark({ className }: { className?: string }) {
       aria-hidden="true"
       className={clsx(
         'grid flex-none place-items-center rounded-full border-[1.5px] border-current font-sans font-medium leading-none',
-        className ?? 'h-7 w-7 text-[15px]',
+        className ?? 'h-7 w-7 text-[0.9375rem]',
       )}
     >
       §
@@ -36,7 +36,7 @@ export function Logo({ className, markClassName }: { className?: string; markCla
   return (
     <span className={clsx('inline-flex items-center gap-2.5', className)}>
       <LogoMark className={markClassName} />
-      <span className="display text-[17px] text-current">AegisAI</span>
+      <span className="display text-[1.0625rem] text-current">AegisAI</span>
     </span>
   )
 }
@@ -84,7 +84,7 @@ export function PageHeader({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 sm:flex-1">
           {eyebrow && <p className="mb-1 text-muted">{eyebrow}</p>}
-          <h1 className="display text-[23px] leading-tight sm:text-[26px]">{title}</h1>
+          <h1 className="display text-[1.4375rem] leading-tight sm:text-[1.625rem]">{title}</h1>
           {subtitle && <p className="mt-1.5 max-w-[62ch] text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -141,7 +141,7 @@ export function RiskBadge({ level, className }: { level: string | null | undefin
 export function StatusDot({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap text-sm">
-      <span aria-hidden="true" className={clsx('h-[7px] w-[7px] flex-none rounded-full', TONE_FILL[tone])} />
+      <span aria-hidden="true" className={clsx('h-[0.4375rem] w-[0.4375rem] flex-none rounded-full', TONE_FILL[tone])} />
       {children}
     </span>
   )
@@ -239,7 +239,7 @@ export function Metric({
       <span className="meta block">{label}</span>
       <span
         className={clsx(
-          'mt-0.5 block text-[22px] font-semibold tabular-nums leading-tight',
+          'mt-0.5 block text-[1.375rem] font-semibold tabular-nums leading-tight',
           tone && tone !== 'neutral' ? TONE_TEXT[tone] : 'text-ink',
         )}
       >

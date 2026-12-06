@@ -29,9 +29,9 @@ const GITHUB_URL = 'https://github.com/SdSarthak/AegisAI'
 
 /** Navy band (hero, closing call to action, footer) with a focus ring that shows on navy. */
 const NAVY = 'bg-sidebar text-sidebar-ink [&_:focus-visible]:outline-sidebar-accent'
-const NAVY_PRIMARY = 'btn-primary h-11 px-5 text-[15px]'
+const NAVY_PRIMARY = 'btn-primary h-11 px-5 text-[0.9375rem]'
 const NAVY_OUTLINE =
-  'btn h-11 border-sidebar-ink/30 bg-transparent px-5 text-[15px] text-sidebar-ink hover:bg-sidebar-ink/10'
+  'btn h-11 border-sidebar-ink/30 bg-transparent px-5 text-[0.9375rem] text-sidebar-ink hover:bg-sidebar-ink/10'
 const NAVY_LINK = 'text-sidebar-ink/85 underline-offset-[3px] hover:text-sidebar-ink hover:underline'
 
 const NAV = [
@@ -154,10 +154,10 @@ export default function Landing() {
       <div className={NAVY}>
         <header className="mx-auto flex max-w-page flex-wrap items-center gap-x-8 gap-y-1 px-5 py-4 sm:px-8">
           <Link to="/" className="text-sidebar-ink">
-            <Logo markClassName="h-7 w-7 text-[15px] text-sidebar-accent" />
+            <Logo markClassName="h-7 w-7 text-[0.9375rem] text-sidebar-accent" />
           </Link>
           <nav aria-label="Main" className="order-last w-full lg:order-none lg:w-auto">
-            <ul role="list" className="flex gap-6 text-[15px]">
+            <ul role="list" className="flex gap-6 text-[0.9375rem]">
               {NAV.map((item) => (
                 <li key={item.href}>
                   <a href={item.href} className={clsx('inline-block py-1.5', NAVY_LINK)}>
@@ -169,7 +169,7 @@ export default function Landing() {
           </nav>
           <div className="ml-auto flex items-center gap-1 sm:gap-2">
             <ThemeToggle className="text-sidebar-muted hover:bg-sidebar-ink/10 hover:text-sidebar-ink" />
-            <Link to="/login" className={clsx('rounded-md px-2.5 py-1.5 text-[15px]', NAVY_LINK)}>
+            <Link to="/login" className={clsx('rounded-md px-2.5 py-1.5 text-[0.9375rem]', NAVY_LINK)}>
               Sign in
             </Link>
             <Link to="/register" className="btn-primary ml-1 hidden sm:inline-flex">
@@ -185,11 +185,11 @@ export default function Landing() {
             <div className="lg:pb-28">
               <h1
                 id="hero-title"
-                className="display max-w-[16ch] text-[34px] leading-[1.06] !text-sidebar-ink sm:text-[46px] lg:text-[52px]"
+                className="display max-w-[16ch] text-[2.125rem] leading-[1.06] !text-sidebar-ink sm:text-[2.875rem] lg:text-[3.25rem]"
               >
                 Get every AI system you run ready for the EU AI Act.
               </h1>
-              <p className="mt-5 max-w-[52ch] text-[17px] leading-relaxed text-sidebar-ink/90">
+              <p className="mt-5 max-w-[52ch] text-[1.0625rem] leading-relaxed text-sidebar-ink/90">
                 Answer yes-or-no questions about each system. AegisAI works out its risk tier, lists what the law
                 asks of you, and drafts the paperwork, from technical documentation to the declaration of conformity.
               </p>
@@ -220,10 +220,10 @@ export default function Landing() {
           <ol role="list" className="grid gap-x-10 sm:grid-cols-2">
             {STEPS.map((step, i) => (
               <li key={step.title} className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-3 border-t border-line py-5">
-                <span className="display text-[22px] leading-7">{i + 1}</span>
+                <span className="display text-[1.375rem] leading-7">{i + 1}</span>
                 <div>
                   <h3 className="font-medium text-ink">{step.title}</h3>
-                  <p className="mt-1 text-[15px] text-muted">{step.body}</p>
+                  <p className="mt-1 text-[0.9375rem] text-muted">{step.body}</p>
                 </div>
               </li>
             ))}
@@ -299,7 +299,7 @@ export default function Landing() {
                     aria-hidden="true"
                   />
                 </summary>
-                <div className="max-w-[62ch] pb-5 text-[15px] text-muted">{item.answer}</div>
+                <div className="max-w-[62ch] pb-5 text-[0.9375rem] text-muted">{item.answer}</div>
               </details>
             ))}
           </div>
@@ -309,7 +309,7 @@ export default function Landing() {
           <div className="mx-auto max-w-page px-5 pb-14 pt-16 sm:px-8 sm:pt-20">
             <h2
               id="closing-title"
-              className="display max-w-[20ch] text-[28px] leading-tight !text-sidebar-ink sm:text-[34px]"
+              className="display max-w-[20ch] text-[1.75rem] leading-tight !text-sidebar-ink sm:text-[2.125rem]"
             >
               Start with one system and see where it stands.
             </h2>
@@ -327,7 +327,7 @@ export default function Landing() {
 
       <footer className={NAVY}>
         <div className="mx-auto max-w-page px-5 sm:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-sidebar-ink/15 py-5 text-[13px] text-sidebar-muted">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-sidebar-ink/15 py-5 text-[0.8125rem] text-sidebar-muted">
             <p>© {new Date().getFullYear()} AegisAI. Open source under AGPL-3.0.</p>
             <ul role="list" className="flex gap-5">
               <li>
@@ -367,7 +367,7 @@ function Section({
     <section id={id} aria-labelledby={`${id}-title`} className={clsx('scroll-mt-6', ruled && 'border-t border-line')}>
       <div className="mx-auto grid max-w-page gap-x-10 gap-y-7 px-5 py-14 sm:px-8 sm:py-20 lg:grid-cols-12">
         <header className="lg:col-span-4">
-          <h2 id={`${id}-title`} className="display text-[24px] leading-tight sm:text-[28px]">
+          <h2 id={`${id}-title`} className="display text-[1.5rem] leading-tight sm:text-[1.75rem]">
             {title}
           </h2>
           {lede && <p className="mt-2.5 max-w-[44ch] text-muted">{lede}</p>}
@@ -386,7 +386,7 @@ function PointGrid({ points }: { points: Point[] }) {
           <Icon className="mt-0.5 h-5 w-5 text-ink" strokeWidth={1.75} aria-hidden="true" />
           <div>
             <h3 className="font-medium text-ink">{title}</h3>
-            <p className="mt-1 text-[15px] text-muted">{body}</p>
+            <p className="mt-1 text-[0.9375rem] text-muted">{body}</p>
           </div>
         </li>
       ))}
@@ -410,10 +410,10 @@ function Plan({
   return (
     <div className={clsx('flex flex-col gap-4 p-5 sm:p-6', className)}>
       <div>
-        <h3 className="text-[17px] font-semibold text-ink">{name}</h3>
+        <h3 className="text-[1.0625rem] font-semibold text-ink">{name}</h3>
         <p className="meta mt-1 sm:min-h-[2.75rem]">{summary}</p>
       </div>
-      <p className="display text-[30px] leading-none">Free</p>
+      <p className="display text-[1.875rem] leading-none">Free</p>
       <div>{action}</div>
       <ul role="list" className="flex flex-col gap-2 border-t border-line pt-4">
         {items.map((item) => (

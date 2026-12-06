@@ -30,9 +30,9 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: FRONTEND_URL
-        value: https://aegis-ai-sigma-seven.vercel.app
+        value: https://aegis-ai-two-indol.vercel.app
       - key: CORS_ORIGINS
-        value: '["https://aegis-ai-sigma-seven.vercel.app"]'
+        value: '["https://aegis-ai-two-indol.vercel.app"]'
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL

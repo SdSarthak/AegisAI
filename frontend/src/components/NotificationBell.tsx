@@ -117,7 +117,7 @@ export default function NotificationBell() {
         aria-haspopup="true"
         aria-controls={panelId}
       >
-        <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+        <Bell className="h-[1.125rem] w-[1.125rem]" aria-hidden="true" />
         {unreadCount > 0 && (
           <span
             aria-hidden="true"

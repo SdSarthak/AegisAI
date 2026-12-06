@@ -57,7 +57,7 @@ export default function Login() {
 
   return (
     <AuthShell>
-      <h1 className="display text-[26px] leading-tight">Sign in</h1>
+      <h1 className="display text-[1.625rem] leading-tight">Sign in</h1>
       <p className="mt-1.5 text-muted">
         New to AegisAI?{' '}
         <Link to="/register" className="link">
@@ -120,7 +120,7 @@ export default function Login() {
               onClick={() => setShowPassword((v) => !v)}
               aria-pressed={showPassword}
               aria-controls="password"
-              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[0.8125rem] font-medium text-muted hover:bg-surface-2 hover:text-ink"
             >
               {showPassword ? 'Hide' : 'Show'}
             </button>

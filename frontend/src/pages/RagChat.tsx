@@ -322,7 +322,7 @@ export default function RagChat() {
               aria-invalid={validationError ? true : undefined}
               aria-describedby={validationError ? 'rag-question-error' : undefined}
               className={clsx(
-                'field max-h-40 min-h-9 min-w-0 flex-1 resize-none py-[7px] [field-sizing:content]',
+                'field max-h-40 min-h-9 min-w-0 flex-1 resize-none py-[0.4375rem] [field-sizing:content]',
                 validationError && 'field-invalid',
               )}
             />

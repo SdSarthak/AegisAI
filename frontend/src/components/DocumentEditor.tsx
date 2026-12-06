@@ -24,7 +24,7 @@ const token = (name: string, alpha = 1) => `rgb(var(--${name}) / ${alpha})`
  * dark mode. Syntax colours are flattened to ink: colour is kept for status.
  */
 const EDITOR_THEME = EditorView.theme({
-  '&': { backgroundColor: token('surface'), color: token('ink'), fontSize: '14px' },
+  '&': { backgroundColor: token('surface'), color: token('ink'), fontSize: '0.875rem' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': {
     fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
@@ -85,10 +85,10 @@ const EDITOR_EXTENSIONS = [markdown(), EditorView.lineWrapping]
  * live here. Headings in ink, links in brand, code on surface-2.
  */
 const PREVIEW_CLASSES = [
-  'mx-auto max-w-[72ch] break-words text-[15px] leading-7 text-ink',
+  'mx-auto max-w-[72ch] break-words text-[0.9375rem] leading-7 text-ink',
   '[&>*:first-child]:mt-0',
-  '[&_h1]:mb-4 [&_h1]:mt-10 [&_h1]:font-display [&_h1]:text-[24px] [&_h1]:font-semibold [&_h1]:leading-tight [&_h1]:text-ink [&_h1]:[font-stretch:115%]',
-  '[&_h2]:mb-3 [&_h2]:mt-9 [&_h2]:border-b [&_h2]:border-line [&_h2]:pb-2 [&_h2]:font-display [&_h2]:text-[19px] [&_h2]:font-semibold [&_h2]:leading-snug [&_h2]:text-ink [&_h2]:[font-stretch:115%]',
+  '[&_h1]:mb-4 [&_h1]:mt-10 [&_h1]:font-display [&_h1]:text-[1.5rem] [&_h1]:font-semibold [&_h1]:leading-tight [&_h1]:text-ink [&_h1]:[font-stretch:115%]',
+  '[&_h2]:mb-3 [&_h2]:mt-9 [&_h2]:border-b [&_h2]:border-line [&_h2]:pb-2 [&_h2]:font-display [&_h2]:text-[1.1875rem] [&_h2]:font-semibold [&_h2]:leading-snug [&_h2]:text-ink [&_h2]:[font-stretch:115%]',
   '[&_h3]:mb-2 [&_h3]:mt-7 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-ink',
   '[&_h4]:mb-2 [&_h4]:mt-6 [&_h4]:font-semibold [&_h4]:text-ink',
   '[&_h5]:mb-2 [&_h5]:mt-6 [&_h5]:font-semibold [&_h5]:text-ink',
@@ -98,8 +98,8 @@ const PREVIEW_CLASSES = [
   '[&_li]:my-1 [&_li]:pl-1 [&_li::marker]:text-muted [&_li>ol]:my-1 [&_li>ul]:my-1',
   '[&_a]:font-medium [&_a]:text-brand [&_a]:underline [&_a]:underline-offset-[3px] [&_a:hover]:text-brand-hover',
   '[&_strong]:font-semibold [&_strong]:text-ink',
-  '[&_code]:rounded [&_code]:bg-surface-2 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[13px]',
-  '[&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-line [&_pre]:bg-surface-2 [&_pre]:p-4 [&_pre]:text-[13px] [&_pre]:leading-6',
+  '[&_code]:rounded [&_code]:bg-surface-2 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.8125rem]',
+  '[&_pre]:my-4 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-line [&_pre]:bg-surface-2 [&_pre]:p-4 [&_pre]:text-[0.8125rem] [&_pre]:leading-6',
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0',
   '[&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-line-strong [&_blockquote]:pl-4 [&_blockquote]:text-muted',
   '[&_hr]:my-8 [&_hr]:border-line',
@@ -163,7 +163,7 @@ export default function DocumentEditor({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
         {title && (
           <div className="min-w-0 flex-1 basis-48">
-            <h2 className="display truncate text-[17px] leading-snug">{title}</h2>
+            <h2 className="display truncate text-[1.0625rem] leading-snug">{title}</h2>
             {subtitle && <p className="meta truncate">{subtitle}</p>}
           </div>
         )}
@@ -187,7 +187,7 @@ export default function DocumentEditor({
         </div>
         <div className="ml-auto flex items-center gap-2">
           {saveError ? (
-            <span role="alert" className="text-[13px] text-danger">
+            <span role="alert" className="text-[0.8125rem] text-danger">
               {saveError}
             </span>
           ) : (

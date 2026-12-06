@@ -292,7 +292,7 @@ function SystemListItem({ system }: { system: SystemRow }) {
 
 function OverviewSkeleton({ eyebrow }: { eyebrow: string }) {
   return (
-    <div className="max-w-4xl" aria-busy="true">
+    <div aria-busy="true">
       <span role="status" className="sr-only">
         Loading your overview
       </span>
@@ -320,7 +320,7 @@ function OverviewSkeleton({ eyebrow }: { eyebrow: string }) {
 
 function FirstRun({ eyebrow }: { eyebrow: string }) {
   return (
-    <div className="max-w-4xl">
+    <div>
       <PageHeader
         eyebrow={eyebrow}
         title="Add your first AI system"
@@ -397,7 +397,7 @@ export default function Dashboard() {
 
   if (hasError) {
     return (
-      <div className="max-w-4xl">
+      <div>
         <PageHeader eyebrow={eyebrow} title="Overview" />
         <ErrorState
           title="Unable to load dashboard"
@@ -440,7 +440,7 @@ export default function Dashboard() {
     summary?.high_risk ?? systems.filter((s) => riskMeta(s.risk_level)?.level === 'high').length
 
   return (
-    <div className="max-w-4xl space-y-10">
+    <div className="space-y-10">
       <div>
         <PageHeader
           eyebrow={eyebrow}
@@ -484,7 +484,7 @@ export default function Dashboard() {
         <Metric
           label="Prompt guard"
           value={
-            <span className="block text-[15px] font-medium leading-snug">
+            <span className="block text-[0.9375rem] font-medium leading-snug">
               Check prompts before they reach your models
             </span>
           }

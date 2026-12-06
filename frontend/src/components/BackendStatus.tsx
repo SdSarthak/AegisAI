@@ -37,11 +37,11 @@ export default function BackendStatus({ variant = 'inline' }: { variant?: 'inlin
     <span
       role="status"
       className={clsx(
-        'inline-flex items-center gap-2 text-[13px]',
+        'inline-flex items-center gap-2 text-[0.8125rem]',
         variant === 'sidebar' ? 'text-sidebar-muted' : 'text-muted',
       )}
     >
-      <span aria-hidden="true" className={clsx('h-[7px] w-[7px] flex-none rounded-full', dot, isLoading && 'animate-pulse')} />
+      <span aria-hidden="true" className={clsx('h-[0.4375rem] w-[0.4375rem] flex-none rounded-full', dot, isLoading && 'animate-pulse')} />
       {text}
     </span>
   )
