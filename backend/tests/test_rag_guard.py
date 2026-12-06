@@ -141,6 +141,8 @@ async def test_benign_question_clean_chunks_allow_full_answer(
     assert data["guard_decision"] == "ALLOW"
     assert data["chunks_dropped"] == 0
     assert data["grounding_confidence"] == "HIGH"
+    # The guard only judges the question; the chain makes the one LLM call
+    guard.guard.assert_called_once_with("What does the EU AI Act require?", call_llm=False)
 
 
 @pytest.mark.asyncio

@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useId, useState, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { isAxiosError } from 'axios'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronLeft, ChevronRight, Download, Pencil, Plus, Search, SearchX, Trash2, X } from 'lucide-react'
+import { Bot, ChevronLeft, ChevronRight, Download, Pencil, Plus, Search, SearchX, Trash2, Upload, X } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
-import { aiSystemsApi } from '../services/api'
+import { aiSystemsApi, type BulkImportResult } from '../services/api'
+import Dialog from '../components/Dialog'
+import { apiErrorMessage, blobErrorMessage } from '../utils/apiError'
+import { downloadBlob } from '../utils/download'
 import {
   ComplianceStatus,
   Empty,
@@ -71,56 +73,113 @@ function withCurrent(options: string[], current: string) {
   return current && !options.includes(current) ? [current, ...options] : options
 }
 
-/** The message the API sent back, or the fallback when there isn't one. */
-function apiErrorMessage(error: unknown, fallback: string): string {
-  if (isAxiosError(error)) {
-    const detail: unknown = error.response?.data?.detail
-    if (typeof detail === 'string' && detail) return detail
-    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') return detail[0].msg
-  }
-  return fallback
+/** Columns the import reads (backend: _process_import_rows). Only name is required. */
+const IMPORT_COLUMNS = ['name', 'description', 'version', 'use_case', 'sector']
+
+function downloadImportTemplate() {
+  const rows = [
+    IMPORT_COLUMNS.join(','),
+    'CV screening model,Ranks applicants for open roles,1.2,CV Screening,HR Tech',
+  ]
+  downloadBlob(new Blob([`${rows.join('\n')}\n`], { type: 'text/csv;charset=utf-8' }), 'ai_systems_template.csv')
 }
 
-/**
- * Modal on the native <dialog> element: the page behind it is inert, focus
- * moves to the first control and Escape closes it. Mount it to open it,
- * unmount it to close it; focus then goes back to whatever opened it.
- */
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
+/** Upload a CSV of systems; shows what was added and which rows were skipped. */
+function ImportForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const id = useId()
+  const [file, setFile] = useState<File | null>(null)
+  const [result, setResult] = useState<BulkImportResult | null>(null)
+  const importCsv = useMutation({
+    mutationFn: (picked: File) => aiSystemsApi.importCsv(picked),
+    onSuccess: (data) => {
+      setResult(data)
+      if (data.created > 0) onDone()
+    },
+  })
 
-  useEffect(() => {
-    const dialog = ref.current
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    dialog?.showModal()
-    return () => {
-      dialog?.close()
-      opener?.focus()
-    }
-  }, [])
+  if (result) {
+    return (
+      <div className="mt-5">
+        <p className="text-ink">
+          Added {result.created} {result.created === 1 ? 'system' : 'systems'}.
+          {result.errors.length > 0 &&
+            ` ${result.errors.length} ${result.errors.length === 1 ? 'row was' : 'rows were'} skipped.`}
+        </p>
+        {result.errors.length > 0 && (
+          <ul className="mt-3 max-h-48 overflow-y-auto border-b border-line">
+            {result.errors.map((problem, index) => (
+              <li key={index} className="flex gap-3 border-t border-line py-2 text-sm">
+                {typeof problem.row === 'number' && (
+                  <span className="w-14 flex-none tabular-nums text-muted">Row {problem.row}</span>
+                )}
+                <span className="min-w-0 text-ink [overflow-wrap:anywhere]">{String(problem.error ?? 'Skipped')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-6 flex justify-end">
+          <button type="button" onClick={onCancel} className="btn-primary">
+            Done
+          </button>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        // Escape: let React state do the closing so the two never disagree
+    <form
+      onSubmit={(e) => {
         e.preventDefault()
-        onClose()
+        if (file) importCsv.mutate(file)
       }}
-      onClose={() => {
-        // Closed without a cancel event. Skip the late close event that
-        // StrictMode's remount leaves behind, when the dialog is open again.
-        if (!ref.current?.open) onClose()
-      }}
-      className="sheet m-auto w-[calc(100%-2rem)] max-w-md p-6 text-ink backdrop:bg-black/40"
+      className="mt-5 space-y-4"
     >
-      <h2 id={titleId} className="display text-lg leading-tight">
-        {title}
-      </h2>
-      {children}
-    </dialog>
+      <div>
+        <p className="text-sm text-ink">
+          Columns: {IMPORT_COLUMNS.map((column, i) => (
+            <span key={column}>
+              {i > 0 && ', '}
+              <code className="rounded bg-surface-2 px-1 font-mono text-[0.8125rem]">{column}</code>
+            </span>
+          ))}
+          . Only <code className="rounded bg-surface-2 px-1 font-mono text-[0.8125rem]">name</code> is required,
+          and names already in your list are skipped.
+        </p>
+        <button type="button" onClick={downloadImportTemplate} className="link mt-1.5 text-sm">
+          Download a template
+        </button>
+      </div>
+      <div>
+        <label htmlFor={`${id}-file`} className="label">
+          CSV file
+        </label>
+        <input
+          id={`${id}-file`}
+          type="file"
+          accept=".csv,text/csv"
+          required
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null)
+            if (importCsv.isError) importCsv.reset()
+          }}
+          className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line-strong file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-ink hover:file:bg-surface-2"
+        />
+        <p className="hint">UTF-8, up to 5 MB and 5,000 rows.</p>
+      </div>
+      {importCsv.isError && (
+        <p role="alert" className="field-error">
+          {apiErrorMessage(importCsv.error, 'The file couldn’t be imported. Check it is a CSV, then try again.')}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={onCancel} className="btn-secondary">
+          Cancel
+        </button>
+        <button type="submit" disabled={!file || importCsv.isPending} className="btn-primary">
+          {importCsv.isPending ? 'Importing…' : 'Import'}
+        </button>
+      </div>
+    </form>
   )
 }
 
@@ -310,6 +369,7 @@ export default function AISystems() {
   const [systemToDelete, setSystemToDelete] = useState<AISystem | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [exporting, setExporting] = useState(false)
+  const [showImport, setShowImport] = useState(false)
 
   const handleExport = async () => {
     setExporting(true)
@@ -320,14 +380,9 @@ export default function AISystems() {
         return aiSystemsApi.exportCsv()
       }
       const [blob] = await Promise.all([fetchExport(), minDelay])
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'ai_systems.csv'
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadBlob(blob, 'ai_systems.csv')
     } catch (error) {
-      console.error('Export failed:', error)
+      notify.error(await blobErrorMessage(error, 'The export couldn’t be made. Try again.'))
     } finally {
       setExporting(false)
     }
@@ -472,6 +527,13 @@ export default function AISystems() {
     </button>
   )
 
+  const importButton = (
+    <button type="button" onClick={() => setShowImport(true)} className="btn-secondary">
+      <Upload className="h-4 w-4" aria-hidden="true" />
+      Import CSV
+    </button>
+  )
+
   return (
     <div>
       <PageHeader
@@ -479,6 +541,7 @@ export default function AISystems() {
         subtitle="Everything your company runs that uses AI, and where each one stands."
         actions={
           <>
+            {importButton}
             {exportButton}
             {addButton}
           </>
@@ -611,10 +674,10 @@ export default function AISystems() {
           <Empty
             icon={Bot}
             title="No AI systems yet"
-            message="Add your first AI system to start tracking compliance."
+            message="Add your first AI system to start tracking compliance, or import a list from a spreadsheet."
             action={
               <>
-                {exportButton}
+                {importButton}
                 {addButton}
               </>
             }
@@ -685,7 +748,9 @@ export default function AISystems() {
                   <tr key={system.id} className="border-t border-line">
                     <td className="py-3 md:pr-4">
                       <p className="font-medium leading-snug text-ink [overflow-wrap:anywhere]">
-                        {system.name}
+                        <Link to={`/ai-systems/${system.id}`} className="hover:underline hover:underline-offset-[3px]">
+                          {system.name}
+                        </Link>
                       </p>
                       {context && <p className="meta mt-0.5 leading-snug">{context}</p>}
                       {system.description && (
@@ -808,6 +873,19 @@ export default function AISystems() {
                 ? apiErrorMessage(updateMutation.error, 'Your changes couldn’t be saved. Try again.')
                 : null
             }
+          />
+        </Dialog>
+      )}
+
+      {showImport && (
+        <Dialog
+          title="Import AI systems"
+          description="Add many systems at once from a spreadsheet saved as CSV."
+          onClose={() => setShowImport(false)}
+        >
+          <ImportForm
+            onDone={() => queryClient.invalidateQueries({ queryKey: ['ai-systems'] })}
+            onCancel={() => setShowImport(false)}
           />
         </Dialog>
       )}

@@ -65,6 +65,7 @@ from app.schemas.document import (
     DocumentStatusUpdateRequest,
     DocumentUpdate,
     DocumentShareResponse,
+    SharedDocumentResponse,
     DocumentUpdateRequest,
     DocumentTemplateResponse,
     DocumentVersionResponse,
@@ -647,7 +648,7 @@ def list_documents(
     return PaginatedResponse(items=documents, total=total, skip=skip, limit=limit)
 
 
-@router.get("/share/{token}", response_model=DocumentResponse)
+@router.get("/share/{token}", response_model=SharedDocumentResponse)
 def get_shared_document(
     token: str,
     db: Session = Depends(get_db)

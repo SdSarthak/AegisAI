@@ -56,3 +56,12 @@ export function recordRecentlyViewed(system: {
 export function getRecentlyViewed(): RecentlyViewedEntry[] {
   return readEntries()
 }
+
+/** Forget the list, when someone signs out: the next person may use another account. */
+export function clearRecentlyViewed(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // Storage disabled: nothing was kept
+  }
+}

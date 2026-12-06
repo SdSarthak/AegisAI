@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts'
 import ComplianceRiskChart from '../components/ComplianceRiskChart'
+import GuardAuditLog from '../components/GuardAuditLog'
 import { analyticsApi } from '../services/api'
 import { formatLastUpdated, parseServerDate } from '../utils/date'
 import { axisProps, useChartTheme } from '../utils/chartTheme'
@@ -570,6 +571,8 @@ export default function Analytics() {
         ) : (
           <ComplianceRiskChart data={riskPieData} />
         )}
+
+        <GuardAuditLog />
       </div>
     </div>
   )

@@ -65,11 +65,19 @@ export default function NotificationBell() {
     ? notificationsResponse
     : notificationsResponse?.items ?? []
 
-  const unreadCount = notifications.filter((n: NotificationPreview) => !n.is_read).length
+  // The list holds at most one page, so the badge uses the server's count
+  const { data: serverUnreadCount } = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: notificationsApi.unreadCount,
+    refetchInterval: 60_000,
+  })
+
+  const unreadCount =
+    serverUnreadCount ?? notifications.filter((n: NotificationPreview) => !n.is_read).length
 
   const handleNotificationClick = async (id: number) => {
     await notificationsApi.markRead([id])
-    queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] })
+    queryClient.invalidateQueries({ queryKey: ['notifications'] })
   }
 
   // Close dropdown on click outside

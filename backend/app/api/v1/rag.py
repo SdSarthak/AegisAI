@@ -26,6 +26,7 @@ from typing import Any, List, Literal, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -218,7 +219,11 @@ async def guard_rag_question(
 
     try:
         guard = get_rag_guard()
-        result = await loop.run_in_executor(None, guard.guard, payload.question)
+        # Only the verdict is used: the answer comes from the RAG chain, so
+        # don't send the question to the LLM a second time here
+        result = await loop.run_in_executor(
+            None, lambda: guard.guard(payload.question, call_llm=False)
+        )
     except Exception as exc:
         return GuardedRAGQuestion(
             question=payload.question,
@@ -959,6 +964,7 @@ async def query_knowledge_base_stream(
         llm=llm_client,
         db=db,
         model_name=settings.LLM_MODEL,
+        user_id=current_user.id,
     )
 
     return StreamingResponse(
@@ -1030,12 +1036,33 @@ def get_low_quality_chunks(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Aggregate feedback by source chunk and return low-quality candidates."""
+    """Aggregate feedback on the current user's answers by source chunk.
+
+    Feedback rows carry no owner, so they are matched to the user through the
+    question and answer digests in their own query history; other users'
+    answers, and their document names, stay out of the report.
+    """
     if current_user.subscription_tier != SubscriptionTier.SCALE:
         raise HTTPException(status_code=403, detail="Admin access required")
 
+    owned_answers = (
+        db.query(RagQuery.question_hash, RagQuery.answer_hash)
+        .filter(RagQuery.user_id == current_user.id)
+        .distinct()
+        .subquery()
+    )
     counts: dict[str, dict[str, int]] = {}
-    rows = db.query(RAGFeedback).all()
+    rows = (
+        db.query(RAGFeedback)
+        .join(
+            owned_answers,
+            and_(
+                RAGFeedback.question_hash == owned_answers.c.question_hash,
+                RAGFeedback.answer_hash == owned_answers.c.answer_hash,
+            ),
+        )
+        .all()
+    )
     for row in rows:
         total = (row.thumbs_up or 0) + (row.thumbs_down or 0)
         for chunk in row.source_chunks or []:

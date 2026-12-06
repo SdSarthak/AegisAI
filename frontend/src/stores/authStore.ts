@@ -3,12 +3,13 @@ import { persist } from 'zustand/middleware'
 import { useServerStatus } from './serverStatus'
 import { redirectToExpiredLogin } from '../utils/session'
 
-interface User {
+export interface User {
   id: number
   email: string
   full_name: string | null
   company_name: string | null
   subscription_tier: string
+  created_at?: string
 }
 
 interface AuthState {
@@ -17,6 +18,8 @@ interface AuthState {
   isAuthenticated: boolean
   isRevalidating: boolean
   setAuth: (token: string, user: User | null) => void
+  /** Replace the signed-in user's details, after a profile change */
+  setUser: (user: User) => void
   logout: () => void
   revalidateSession: () => Promise<void>
 }
@@ -30,6 +33,7 @@ export const useAuthStore = create<AuthState>()(
       isRevalidating: false,
       setAuth: (token: string, user: User | null) =>
         set({ token, user, isAuthenticated: true }),
+      setUser: (user: User) => set({ user }),
       logout: () =>
         set({ token: null, user: null, isAuthenticated: false }),
       revalidateSession: async () => {

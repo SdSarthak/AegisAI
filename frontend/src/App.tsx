@@ -1,4 +1,4 @@
-import React, { lazy, useEffect } from 'react'
+import React, { Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { useAuthStore } from './stores/authStore'
@@ -24,6 +24,11 @@ const Notifications = lazy(() => import('./pages/Notifications'))
 const Analytics = lazy(() => import('./pages/Analytics'))
 const GuardConsole = lazy(() => import('./pages/GuardConsole'))
 const RagChat = lazy(() => import('./pages/RagChat'))
+const Library = lazy(() => import('./pages/Library'))
+const AISystemDetail = lazy(() => import('./pages/AISystemDetail'))
+const Settings = lazy(() => import('./pages/Settings'))
+// Public: anyone with a share link can read the document, signed in or not
+const SharedDocument = lazy(() => import('./pages/SharedDocument'))
 
 function SessionCheck() {
   const waking = useServerStatus((s) => s.waking)
@@ -86,6 +91,14 @@ function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route
+          path="/shared/:token"
+          element={
+            <Suspense fallback={<SessionCheck />}>
+              <SharedDocument />
+            </Suspense>
+          }
+        />
+        <Route
           path="/"
           element={
             <AppGate>
@@ -96,12 +109,16 @@ function App() {
           <Route index element={<Dashboard />} />
           <Route path="analytics" element={<Analytics />} />
           <Route path="ai-systems" element={<AISystems />} />
+          <Route path="ai-systems/:id" element={<AISystemDetail />} />
           <Route path="classification/:systemId?" element={<Classification />} />
           <Route path="documents" element={<Documents />} />
+          <Route path="documents/:id" element={<Documents />} />
           <Route path="documents/:id/diff" element={<DocumentDiffPage />} />
           <Route path="guard" element={<GuardConsole />} />
           <Route path="rag-chat" element={<RagChat />} />
+          <Route path="library" element={<Library />} />
           <Route path="notifications" element={<Notifications />} />
+          <Route path="settings" element={<Settings />} />
         </Route>
 
         <Route path="*" element={<NotFound />} />

@@ -110,8 +110,14 @@ def mock_rag_modules():
         yield retrieval_chain_mod, groundedness_mod
 
 
+def _scale_user():
+    return User(id=2, subscription_tier=SubscriptionTier.SCALE)
+
+
 def test_query_feedback_and_low_quality_flow(client, mock_rag_modules):
-    """Tests the query, feedback, and admin low-quality chunk extraction pipeline."""
+    """Tests the query, feedback, and Scale-plan low-quality chunk report."""
+    app.dependency_overrides[get_current_user] = _scale_user
+
     # 1. Execute the standard query flow
     resp = client.post("/api/v1/rag/query", json={"question": "What is X?"})
     assert resp.status_code == 200
@@ -124,21 +130,32 @@ def test_query_feedback_and_low_quality_flow(client, mock_rag_modules):
     resp2 = client.post("/api/v1/rag/feedback", json={"answer_id": answer_id, "vote": "down"})
     assert resp2.status_code == 200
 
-    # 3. Route authentication override to test admin extraction privileges
-    def _admin_user():
-        u = User(id=2, subscription_tier=SubscriptionTier.SCALE)
-        return u
-
-    app.dependency_overrides[get_current_user] = _admin_user
-
-    # 4. Verify chunk tracking extraction logic works seamlessly
+    # 3. The report lists the sources behind the user's own weak answer
     resp3 = client.get("/api/v1/rag/low-quality-chunks?threshold=0.0")
     assert resp3.status_code == 200
     out = resp3.json()
     assert "low_quality_chunks" in out
-    
+
     chunks = {c["chunk"] for c in out["low_quality_chunks"]}
-    assert "doc1.pdf#chunk1" in chunks or "doc2.pdf#chunk2" in chunks
+    assert chunks == {"doc1.pdf#chunk1", "doc2.pdf#chunk2"}
+
+
+def test_low_quality_chunks_leave_out_other_users_answers(client, mock_rag_modules):
+    """A Scale user's report must not show another user's sources or votes."""
+    # 1. A Free user asks a question and votes the answer down
+    resp = client.post("/api/v1/rag/query", json={"question": "What is X?"})
+    assert resp.status_code == 200
+    resp2 = client.post(
+        "/api/v1/rag/feedback",
+        json={"answer_id": resp.json()["answer_id"], "vote": "down"},
+    )
+    assert resp2.status_code == 200
+
+    # 2. A Scale user's report stays empty: none of those answers are theirs
+    app.dependency_overrides[get_current_user] = _scale_user
+    resp3 = client.get("/api/v1/rag/low-quality-chunks?threshold=0.0")
+    assert resp3.status_code == 200
+    assert resp3.json()["low_quality_chunks"] == []
 
 
 def test_feedback_rejects_invalid_vote_value(client, mock_rag_modules):
@@ -155,12 +172,8 @@ def test_feedback_rejects_invalid_vote_value(client, mock_rag_modules):
     )
     assert resp2.status_code == 422
 
-    # 3. Verify admin extraction remains empty
-    def _admin_user():
-        u = User(id=2, subscription_tier=SubscriptionTier.SCALE)
-        return u
-
-    app.dependency_overrides[get_current_user] = _admin_user
+    # 3. Verify the Scale report remains empty
+    app.dependency_overrides[get_current_user] = _scale_user
 
     resp3 = client.get("/api/v1/rag/low-quality-chunks?threshold=0.0")
     assert resp3.status_code == 200

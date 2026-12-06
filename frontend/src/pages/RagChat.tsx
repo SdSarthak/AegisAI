@@ -1,12 +1,72 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { toast } from 'react-hot-toast'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import clsx from 'clsx'
-import { AlertTriangle, Copy, Download, MessageCircleQuestion, Square, Trash2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Copy,
+  Download,
+  Library,
+  MessageCircleQuestion,
+  Square,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+} from 'lucide-react'
 
 import { useRagStream } from '../hooks/useRagStream'
+import { ragApi } from '../services/api'
 import { Empty, ErrorState, PageHeader, Spinner } from '../components/ui'
+
+/** The API's "nothing ingested" errors name an endpoint; people need the library page instead. */
+const EMPTY_LIBRARY_ERROR = /no documents|ingest/i
+
+/** Thumbs up or down on one answer. The vote is stored against the answer's id. */
+function AnswerFeedback({ answerId }: { answerId: string }) {
+  const [vote, setVote] = useState<'up' | 'down' | null>(null)
+  const send = useMutation({
+    mutationFn: (choice: 'up' | 'down') => ragApi.feedback({ answer_id: answerId, vote: choice }),
+    onSuccess: (_data, choice) => setVote(choice),
+    onError: () => toast.error("Your vote couldn't be saved"),
+  })
+
+  if (vote) {
+    return (
+      <p role="status" className="meta">
+        Thanks. {vote === 'down' ? 'Answers like this one are flagged for review.' : 'Noted.'}
+      </p>
+    )
+  }
+
+  return (
+    <div role="group" aria-label="Was this answer useful?" className="flex items-center gap-0.5">
+      <span className="meta mr-1">Useful?</span>
+      <button
+        type="button"
+        onClick={() => send.mutate('up')}
+        disabled={send.isPending}
+        aria-label="Yes, this answer was useful"
+        title="Useful"
+        className="btn-icon h-8 w-8"
+      >
+        <ThumbsUp className="h-4 w-4" aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        onClick={() => send.mutate('down')}
+        disabled={send.isPending}
+        aria-label="No, this answer wasn't useful"
+        title="Not useful"
+        className="btn-icon h-8 w-8"
+      >
+        <ThumbsDown className="h-4 w-4" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
 
 const SUGGESTED_QUESTIONS = [
   'Does my system qualify as high-risk?',
@@ -51,12 +111,25 @@ export default function RagChat() {
     status,
     tokens,
     citations,
+    answerId,
     error: streamError,
     responseTime,
     ask,
     stop,
     reset,
   } = useRagStream()
+
+  // Shared with the library page, so an upload there shows here without a reload
+  const library = useQuery({ queryKey: ['rag-documents'], queryFn: ragApi.documents })
+  // A server with the built-in EU AI Act index answers before anything is uploaded
+  const health = useQuery({ queryKey: ['rag-health'], queryFn: ragApi.health, staleTime: 300_000 })
+  const hasSharedIndex = health.data?.shared_index === true
+  const libraryIsEmpty =
+    library.isSuccess &&
+    library.data.items.length === 0 &&
+    (health.isSuccess || health.isError) &&
+    !hasSharedIndex
+  const libraryCount = library.data?.items.length ?? 0
 
   const isStreaming = status === 'streaming'
   const isAwaitingFirstToken = isStreaming && tokens.length === 0
@@ -162,19 +235,41 @@ export default function RagChat() {
     <div className="-mb-16 flex min-h-[calc(100dvh-5.25rem)] max-w-3xl flex-col">
       <PageHeader
         title="Ask the regulation"
-        subtitle="Answers come from your library, with the source cited."
+        subtitle={
+          hasSharedIndex
+            ? 'Answers come from the EU AI Act and your library, with the source cited.'
+            : 'Answers come from your library, with the source cited.'
+        }
         actions={
-          hasConversation && (
-            <button type="button" onClick={() => setShowConfirmClear(true)} className="btn-secondary btn-sm">
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-              Clear chat
-            </button>
-          )
+          <>
+            <Link to="/library" className="btn-secondary btn-sm">
+              <Library className="h-4 w-4" aria-hidden="true" />
+              Library
+              {library.isSuccess && <span className="tabular-nums text-muted">{libraryCount}</span>}
+            </Link>
+            {hasConversation && (
+              <button type="button" onClick={() => setShowConfirmClear(true)} className="btn-secondary btn-sm">
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Clear chat
+              </button>
+            )}
+          </>
         }
       />
 
       <div className="flex-1 pb-6">
-        {!hasConversation ? (
+        {!hasConversation && libraryIsEmpty ? (
+          <Empty
+            icon={Library}
+            title="Add PDFs to your library first"
+            message="Answers come only from files in your library, such as the AI Act or your own policies. Your library is empty."
+            action={
+              <Link to="/library" className="btn-primary">
+                Go to the library
+              </Link>
+            }
+          />
+        ) : !hasConversation ? (
           <Empty
             icon={MessageCircleQuestion}
             title="Ask your first question"
@@ -218,7 +313,37 @@ export default function RagChat() {
             )}
 
             {!isStreaming && streamError && !hasAnswer && (
-              <ErrorState title="Couldn't get an answer" message={streamError} />
+              EMPTY_LIBRARY_ERROR.test(streamError) && libraryCount > 0 ? (
+                // Listed files whose stored copy or index the server lost, such as after a restart
+                <ErrorState
+                  title="Your files need adding again"
+                  message={
+                    <>
+                      Your library lists {libraryCount} {libraryCount === 1 ? 'file' : 'files'}, but the server no
+                      longer has a copy it can search.{' '}
+                      <Link to="/library" className="link">
+                        Remove them in your library and add them again
+                      </Link>
+                      , then ask again.
+                    </>
+                  }
+                />
+              ) : EMPTY_LIBRARY_ERROR.test(streamError) ? (
+                <ErrorState
+                  title="Your library is empty"
+                  message={
+                    <>
+                      Answers come only from your own files.{' '}
+                      <Link to="/library" className="link">
+                        Add PDFs to your library
+                      </Link>
+                      , then ask again.
+                    </>
+                  }
+                />
+              ) : (
+                <ErrorState title="Couldn't get an answer" message={streamError} />
+              )
             )}
 
             {status === 'cancelled' && !hasAnswer && (
@@ -284,6 +409,7 @@ export default function RagChat() {
                 {!isStreaming && (
                   <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3">
                     {answerNote}
+                    {answerId && <AnswerFeedback key={answerId} answerId={answerId} />}
                     <div className="ml-auto flex items-center gap-1">
                       <button type="button" onClick={handleCopy} className="btn-ghost btn-sm">
                         <Copy className="h-4 w-4" aria-hidden="true" />

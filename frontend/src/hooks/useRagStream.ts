@@ -79,6 +79,9 @@ export function useRagStream(): UseRagStreamResult {
     setFinishInfo(null)
     setResponseTime(null)
     startTimeRef.current = performance.now()
+    // Set once the server sends `done` or `error`. A stream can also just end,
+    // when the connection drops, and then the answer is incomplete.
+    let finished = false
 
     try {
       await ragApi.streamQuery(
@@ -92,6 +95,7 @@ export function useRagStream(): UseRagStreamResult {
             setTokens((prev) => prev + delta)
           },
           onDone: (done) => {
+            finished = true
             setFinishInfo(done)
             setStatus('done')
             if (startTimeRef.current !== null) {
@@ -99,12 +103,21 @@ export function useRagStream(): UseRagStreamResult {
             }
           },
           onError: (err) => {
-            setError(err.message)
+            finished = true
+            setError(
+              typeof err?.message === 'string' && err.message
+                ? err.message
+                : 'The answer stopped part way. Try again.',
+            )
             setStatus('error')
           },
         },
         controller.signal,
       )
+      if (!finished && !controller.signal.aborted) {
+        setError('The answer stopped part way. Try again.')
+        setStatus('error')
+      }
     } catch (err) {
       // AbortError is expected when the user clicks Stop — don't surface it
       // as a real error.
@@ -112,7 +125,14 @@ export function useRagStream(): UseRagStreamResult {
         // status already set to 'cancelled' by stop()
         return
       }
-      setError(err instanceof Error ? err.message : 'Streaming failed')
+      // fetch rejects with a TypeError when the server can't be reached
+      setError(
+        err instanceof TypeError
+          ? "Couldn't reach the server. Check your connection and try again."
+          : err instanceof Error && err.message
+            ? err.message
+            : "Couldn't get an answer. Try again.",
+      )
       setStatus('error')
     } finally {
       if (abortRef.current === controller) {
