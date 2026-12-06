@@ -11,7 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
 
 ### Fixed
-- RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`.
+- RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
 
 ## [0.2.0] — 2026-12-01
 
