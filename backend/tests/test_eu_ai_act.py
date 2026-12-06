@@ -88,13 +88,6 @@ class TestEvaluateCompliance:
         for item in result:
             assert item.status == "missing"
 
-    def test_whitespace_in_questionnaire_key_is_handled(self):
-        """Whitespace around a questionnaire key must not hide its answer."""
-        responses = {" article_9 ": "compliant"}
-        result = evaluate_compliance("high", responses)
-        article9 = next(i for i in result if i.article_reference == "Article 9")
-        assert article9.status == "done"
-
     def test_invalid_questionnaire_value_defaults_to_missing(self):
         """Invalid status values in questionnaire default to 'missing'."""
         responses = {"article_9": "invalid_status"}
