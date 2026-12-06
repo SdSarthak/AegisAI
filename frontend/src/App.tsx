@@ -1,58 +1,65 @@
-import React, { useEffect } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import React, { lazy, useEffect } from 'react'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Toaster } from 'react-hot-toast'
 import { useAuthStore } from './stores/authStore'
 import Layout from './components/Layout'
+import { Spinner } from './components/ui'
+import Landing from './pages/Landing'
 import Login from './pages/Login'
 import Register from './pages/Register'
-import Dashboard from './pages/Dashboard'
-import AISystems from './pages/AISystems'
-import Classification from './pages/Classification'
-import Documents from './pages/Documents'
-import DocumentDiffPage from './pages/DocumentDiffPage'
-import Notifications from './pages/Notifications'
-import Analytics from './pages/Analytics'
-import GuardConsole from './pages/GuardConsole'
 import NotFound from './pages/NotFound'
-import { Toaster } from 'react-hot-toast'
-import RagChat from './pages/RagChat'
 
-function PrivateRoute({ children }: { children: React.ReactNode }) {
+// Signed-in pages load on demand, so the website and sign-in pages don't
+// download the editor and chart libraries. Layout shows a spinner meanwhile.
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const AISystems = lazy(() => import('./pages/AISystems'))
+const Classification = lazy(() => import('./pages/Classification'))
+const Documents = lazy(() => import('./pages/Documents'))
+const DocumentDiffPage = lazy(() => import('./pages/DocumentDiffPage'))
+const Notifications = lazy(() => import('./pages/Notifications'))
+const Analytics = lazy(() => import('./pages/Analytics'))
+const GuardConsole = lazy(() => import('./pages/GuardConsole'))
+const RagChat = lazy(() => import('./pages/RagChat'))
+
+function SessionCheck() {
+  return (
+    <div className="grid min-h-screen place-items-center bg-canvas">
+      <Spinner label="Checking your session" />
+    </div>
+  )
+}
+
+/**
+ * The app lives under "/". Signed-out visitors to "/" see the product
+ * website; any other app path sends them to sign in.
+ */
+function AppGate({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isRevalidating } = useAuthStore()
+  const { pathname } = useLocation()
 
-  if (isRevalidating) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
-          <p className="text-sm text-gray-500">Verifying session...</p>
-        </div>
-      </div>
-    )
-  }
-
-  return isAuthenticated ? <>{children}</> : <Navigate to="/login" />
+  if (isRevalidating) return <SessionCheck />
+  if (isAuthenticated) return <>{children}</>
+  if (pathname === '/') return <Landing />
+  return <Navigate to="/login" replace state={{ from: pathname }} />
 }
 
 function App() {
   const { revalidateSession } = useAuthStore()
 
-  // Revalidate session on app startup to ensure token is still valid
   useEffect(() => {
     revalidateSession()
   }, [revalidateSession])
 
-  // ✅ Sync with system theme (only if no manual preference)
+  // Follow the system theme unless the user picked one.
   useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)")
-
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
     const handler = (e: MediaQueryListEvent) => {
-      if (!localStorage.getItem("theme")) {
-        document.documentElement.classList.toggle("dark", e.matches)
+      if (!localStorage.getItem('theme')) {
+        document.documentElement.classList.toggle('dark', e.matches)
       }
     }
-
-    media.addEventListener("change", handler)
-    return () => media.removeEventListener("change", handler)
+    media.addEventListener('change', handler)
+    return () => media.removeEventListener('change', handler)
   }, [])
 
   return (
@@ -61,20 +68,9 @@ function App() {
         position="top-right"
         toastOptions={{
           duration: 4000,
-          success: {
-            style: {
-              background: '#f0fdf4',
-              color: '#166534',
-              border: '1px solid #bbf7d0',
-            },
-          },
-          error: {
-            style: {
-              background: '#fef2f2',
-              color: '#991b1b',
-              border: '1px solid #fecaca',
-            },
-          },
+          className: '!bg-surface !text-ink !border !border-line !shadow-lg !text-sm',
+          success: { iconTheme: { primary: 'rgb(var(--ok))', secondary: 'rgb(var(--surface))' } },
+          error: { iconTheme: { primary: 'rgb(var(--danger))', secondary: 'rgb(var(--surface))' } },
         }}
       />
 
@@ -84,9 +80,9 @@ function App() {
         <Route
           path="/"
           element={
-            <PrivateRoute>
+            <AppGate>
               <Layout />
-            </PrivateRoute>
+            </AppGate>
           }
         >
           <Route index element={<Dashboard />} />

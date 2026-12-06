@@ -2,40 +2,206 @@
 @tailwind components;
 @tailwind utilities;
 
-body {
-  @apply bg-gray-50 text-gray-900;
+/*
+ * AegisAI design tokens. Values are "R G B" so Tailwind opacity modifiers
+ * work (bg-brand/10). Light and dark both meet WCAG 2.1 AA for body text
+ * on canvas and surface. Risk colours are red, amber and green; blue is
+ * reserved for actions so the two never get confused.
+ */
+@layer base {
+  :root {
+    --canvas: 246 247 251;
+    --surface: 255 255 255;
+    --surface-2: 240 242 248;
+    --ink: 16 24 40;
+    --muted: 86 96 121;
+    --line: 220 225 234;
+    --line-strong: 196 203 217;
+    --brand: 47 84 235;
+    --brand-hover: 36 67 201;
+    /* Text on any strong fill (brand, danger): white in light, navy in dark. */
+    --brand-fg: 255 255 255;
+    --wash: 235 239 255;
+    --sidebar: 15 23 51;
+    --sidebar-ink: 232 236 246;
+    --sidebar-muted: 163 173 200;
+    --sidebar-accent: 143 166 255;
+    --danger: 199 55 44;
+    --warn: 150 92 11;
+    --ok: 39 116 79;
+    color-scheme: light;
+  }
+
+  .dark {
+    --canvas: 11 16 32;
+    --surface: 19 26 48;
+    --surface-2: 26 35 64;
+    --ink: 232 236 246;
+    --muted: 155 166 194;
+    --line: 36 48 82;
+    --line-strong: 52 66 108;
+    --brand: 110 139 255;
+    --brand-hover: 140 163 255;
+    --brand-fg: 11 16 32;
+    --wash: 27 37 80;
+    --sidebar: 8 12 26;
+    --sidebar-ink: 232 236 246;
+    --sidebar-muted: 142 153 184;
+    --sidebar-accent: 110 139 255;
+    --danger: 255 123 108;
+    --warn: 240 185 90;
+    --ok: 108 211 163;
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-canvas font-sans text-[15px] leading-relaxed text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-brand;
+  }
+
+  ::selection {
+    @apply bg-brand/20;
+  }
 }
 
 @layer components {
-  .glass {
-    @apply bg-white/70 backdrop-blur-md border border-white/20 shadow-xl;
-  }
-  
-  .glass-dark {
-    @apply bg-gray-900/70 backdrop-blur-md border border-white/10 shadow-xl;
+  /* Headings: Archivo, slightly wide. Use for page titles and section titles. */
+  .display {
+    @apply font-display font-semibold tracking-[-0.01em] text-ink;
+    font-stretch: 115%;
   }
 
-  .animate-in {
-    animation: animate-in 0.5s ease-out forwards;
+  /* Buttons */
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-md border px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn border-brand bg-brand text-brand-fg hover:border-brand-hover hover:bg-brand-hover;
+  }
+  .btn-secondary {
+    @apply btn border-line-strong bg-surface text-ink hover:bg-surface-2;
+  }
+  .btn-ghost {
+    @apply btn border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-ink;
+  }
+  .btn-danger {
+    @apply btn border-danger bg-danger text-brand-fg hover:opacity-90;
+  }
+  .btn-sm {
+    @apply h-8 px-2.5 text-[13px];
+  }
+  .btn-icon {
+    @apply btn h-9 w-9 border-transparent bg-transparent p-0 text-muted hover:bg-surface-2 hover:text-ink;
   }
 
-  /* Issue #1342: long titles inside flex rows (AI system names, etc.)
-     need min-width: 0 on the flex child plus explicit wrapping, otherwise
-     flexbox's default min-width: auto blocks wrapping and the text
-     overflows the card on small screens. */
+  .link {
+    @apply font-medium text-brand underline-offset-[3px] hover:underline;
+  }
+
+  /* Form fields */
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-ink;
+  }
+  .field {
+    @apply block w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm text-ink placeholder:text-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:bg-surface-2 disabled:opacity-70;
+  }
+  .field-invalid {
+    @apply border-danger focus:border-danger focus:ring-danger/25;
+  }
+  .field-error {
+    @apply mt-1.5 text-[13px] text-danger;
+  }
+  .hint {
+    @apply mt-1.5 text-[13px] text-muted;
+  }
+
+  /* Surfaces: a sheet is the one raised container. Most sections should be
+     separated with rules (.rule-row) instead of being wrapped in a sheet. */
+  .sheet {
+    @apply rounded-xl border border-line bg-surface;
+  }
+  .rule-row {
+    @apply flex items-center gap-3 border-t border-line py-3;
+  }
+  .section-title {
+    @apply text-base font-semibold text-ink;
+  }
+  .meta {
+    @apply text-[13px] text-muted;
+  }
+
+  /* Small status label. Pair with a tone: tone-danger, tone-warn, tone-ok, tone-brand, tone-neutral. */
+  .badge {
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium;
+  }
+  .tone-danger {
+    @apply bg-danger/10 text-danger;
+  }
+  .tone-warn {
+    @apply bg-warn/10 text-warn;
+  }
+  .tone-ok {
+    @apply bg-ok/10 text-ok;
+  }
+  .tone-brand {
+    @apply bg-brand/10 text-brand;
+  }
+  .tone-neutral {
+    @apply bg-surface-2 text-muted;
+  }
+  .tone-solid-danger {
+    @apply bg-danger text-brand-fg;
+  }
+
+  /* Filter chip / toggle */
+  .chip {
+    @apply inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-canvas;
+  }
+
+  /* Radio or checkbox card used by the guided assessment */
+  .choice {
+    @apply flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-[15px] transition-colors hover:border-line-strong has-[:checked]:border-brand has-[:checked]:bg-wash;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded bg-surface-2;
+  }
+
+  /* Result stamp on an assessment outcome */
+  .stamp {
+    @apply pointer-events-none select-none rounded border-[3px] border-double border-current px-2.5 py-1.5 font-display text-[13px] font-extrabold uppercase leading-none tracking-[0.06em];
+    font-stretch: 125%;
+    transform: rotate(-8deg);
+    animation: stamp-thud 0.22s ease-out;
+  }
+
+  /* Issue #1342: long titles inside flex rows need min-width: 0 plus
+     explicit wrapping, otherwise they overflow on small screens. */
   .text-wrap-safe {
     @apply min-w-0 break-words;
   }
+}
 
-  @keyframes animate-in {
-    from {
-      opacity: 0;
-      transform: translateY(10px) scale(0.98);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-    }
+@keyframes stamp-thud {
+  from {
+    transform: rotate(-15deg) scale(1.6);
+    opacity: 0;
+  }
+  to {
+    transform: rotate(-8deg) scale(1);
+    opacity: 1;
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .stamp {
+    animation: none;
+  }
+}

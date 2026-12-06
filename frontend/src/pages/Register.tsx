@@ -2,7 +2,9 @@ import React, { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
 import { authApi } from '../services/api'
-import { Shield, AlertCircle, CheckCircle, XCircle, Eye, EyeOff } from 'lucide-react'
+import clsx from 'clsx'
+import { AlertCircle, Check, Circle } from 'lucide-react'
+import AuthShell from '../components/AuthShell'
 
 interface ValidationError {
   field: string
@@ -68,7 +70,6 @@ export default function Register() {
   const [errors, setErrors] = useState<ValidationError[]>([])
   const [loading, setLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [showPasswordRequirements, setShowPasswordRequirements] = useState(false)
 
   const passwordStrength = checkPasswordStrength(formData.password)
   const passwordIsStrong = isPasswordStrong(passwordStrength)
@@ -102,7 +103,7 @@ export default function Register() {
         full_name: trimmedFullName,
         company_name: trimmedCompanyName,
       })
-      navigate('/login')
+      navigate('/login', { state: { registered: true } })
     } catch (err) {
       if (axios.isAxiosError(err)) {
         const parsedErrors = parsePydanticErrors(err.response?.data)
@@ -141,213 +142,123 @@ export default function Register() {
       setLoading(false)
     }
   }
+  const fieldError = (field: string) => errors.find((e) => e.field === field)?.message
+  const generalError = fieldError('general')
+
+  const textField = (
+    id: 'email' | 'full_name' | 'company_name',
+    label: string,
+    type: string,
+    autoComplete: string,
+  ) => {
+    const error = fieldError(id)
+    return (
+      <div>
+        <label htmlFor={id} className="label">
+          {label}
+        </label>
+        <input
+          id={id}
+          type={type}
+          autoComplete={autoComplete}
+          value={formData[id]}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [id]: e.target.value })}
+          aria-invalid={!!error}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={clsx('field h-10', error && 'field-invalid')}
+        />
+        {error && (
+          <p id={`${id}-error`} className="field-error">
+            {error}
+          </p>
+        )}
+      </div>
+    )
+  }
+
+  const passwordError = fieldError('password')
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-      <div className="max-w-md w-full space-y-8 p-8 bg-white dark:bg-gray-800 rounded-xl shadow-lg">
-        <div className="text-center">
-          <div className="flex justify-center">
-            <Shield className="w-12 h-12 text-primary-600" />
+    <AuthShell>
+      <h1 className="display text-[26px] leading-tight">Create your account</h1>
+      <p className="mt-1.5 text-muted">
+        Already have one?{' '}
+        <Link to="/login" className="link">
+          Sign in
+        </Link>
+      </p>
+
+      <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
+        {generalError && (
+          <div role="alert" className="flex items-start gap-2.5 rounded-md border border-danger/30 bg-danger/5 px-3 py-2.5 text-sm text-ink">
+            <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-danger" aria-hidden="true" />
+            {generalError}
           </div>
-          <h2 className="mt-4 text-3xl font-bold text-gray-900 dark:text-white">
-            Create Account
-          </h2>
-          <p className="mt-2 text-gray-600 dark:text-gray-400">Start your compliance journey</p>
+        )}
+
+        {textField('full_name', 'Your name', 'text', 'name')}
+        {textField('company_name', 'Company', 'text', 'organization')}
+        {textField('email', 'Work email', 'email', 'email')}
+
+        <div>
+          <label htmlFor="password" className="label">
+            Password
+          </label>
+          <div className="relative">
+            <input
+              id="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={formData.password}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, password: e.target.value })}
+              aria-invalid={!!passwordError}
+              aria-describedby="password-rules"
+              className={clsx('field h-10 pr-16', passwordError && 'field-invalid')}
+            />
+            <button
+              type="button"
+              onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
+              onClick={() => setShowPassword(!showPassword)}
+              aria-pressed={showPassword}
+              aria-controls="password"
+              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+            >
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <ul id="password-rules" className="mt-2.5 grid gap-1 sm:grid-cols-2" aria-label="Password rules">
+            <PasswordRequirement met={passwordStrength.hasMinLength} text="8 or more characters" />
+            <PasswordRequirement met={passwordStrength.hasUppercase} text="An uppercase letter" />
+            <PasswordRequirement met={passwordStrength.hasDigit} text="A number" />
+            <PasswordRequirement met={passwordStrength.hasSpecialChar} text="One of !@#$%^&*" />
+          </ul>
+          {passwordError && <p className="field-error">{passwordError}</p>}
         </div>
 
-        <form className="space-y-6" onSubmit={handleSubmit}>
-          {errors.some((e: ValidationError) => e.field === 'general') && (
-            <div className="p-3 flex items-start gap-3 text-sm bg-red-50 rounded-lg border border-red-200">
-              <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
-              <div className="text-red-700">
-                {errors.find((e: ValidationError) => e.field === 'general')?.message}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              required
-              value={formData.email}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, email: e.target.value })}
-              className={`mt-1 block w-full px-3 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500 ${
-                errors.some((e: ValidationError) => e.field === 'email')
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-gray-300'
-              }`}
-            />
-            {errors.some((e: ValidationError) => e.field === 'email') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'email')?.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-              Password
-            </label>
-            <div className="relative mt-1">
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={formData.password}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, password: e.target.value })}
-                onFocus={() => setShowPasswordRequirements(true)}
-                onBlur={() => setShowPasswordRequirements(false)}
-                className={`block w-full pl-3 pr-10 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500 ${
-                  errors.some((e: ValidationError) => e.field === 'password')
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300'
-                }`}
-              />
-              <button
-                type="button"
-                onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 focus:outline-none"
-              >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
-
-            {formData.password && <PasswordStrengthBar strength={passwordStrength} />}
-
-            {(showPasswordRequirements || formData.password) && (
-              <div className="mt-3 space-y-2 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600">
-                <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                  Password requirements:
-                </p>
-                <div className="space-y-1">
-                  <PasswordRequirement
-                    met={passwordStrength.hasMinLength}
-                    text="At least 8 characters"
-                  />
-                  <PasswordRequirement
-                    met={passwordStrength.hasUppercase}
-                    text="At least one uppercase letter (A-Z)"
-                  />
-                  <PasswordRequirement
-                    met={passwordStrength.hasDigit}
-                    text="At least one digit (0-9)"
-                  />
-                  <PasswordRequirement
-                    met={passwordStrength.hasSpecialChar}
-                    text="At least one special character (!@#$%^&*)"
-                  />
-                </div>
-              </div>
-            )}
-
-            {errors.some((e: ValidationError) => e.field === 'password') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'password')?.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="full_name" className="block text-sm font-medium text-gray-700">
-              Full Name
-            </label>
-            <input
-              id="full_name"
-              type="text"
-              required
-              value={formData.full_name}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, full_name: e.target.value })}
-              className={`mt-1 block w-full px-3 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500 ${
-                errors.some((e: ValidationError) => e.field === 'full_name')
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-gray-300'
-              }`}
-            />
-            {errors.some((e: ValidationError) => e.field === 'full_name') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'full_name')?.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="company_name" className="block text-sm font-medium text-gray-700">
-              Company Name
-            </label>
-            <input
-              id="company_name"
-              type="text"
-              required
-              value={formData.company_name}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, company_name: e.target.value })}
-              className={`mt-1 block w-full px-3 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500 ${
-                errors.some((e: ValidationError) => e.field === 'company_name')
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-gray-300'
-              }`}
-            />
-            {errors.some((e: ValidationError) => e.field === 'company_name') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'company_name')?.message}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading || (formData.password.length > 0 && !passwordIsStrong)}
-            className="w-full py-2 px-4 border border-transparent rounded-lg shadow-sm text-white bg-primary-600 hover:bg-primary-700 focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {loading ? 'Creating account...' : 'Create account'}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-gray-600 dark:text-gray-400">
-          Already have an account?{' '}
-          <Link to="/login" className="text-primary-600 hover:text-primary-500">
-            Sign in
-          </Link>
-        </p>
-      </div>
-    </div>
-  )
-}
-
-function getPasswordStrengthLevel(strength: ReturnType<typeof checkPasswordStrength>) {
-  const metCount = Object.values(strength).filter(Boolean).length
-  if (metCount <= 2) return { level: 'Weak', color: 'bg-red-500', width: '33%' }
-  if (metCount === 3) return { level: 'Medium', color: 'bg-yellow-500', width: '66%' }
-  return { level: 'Strong', color: 'bg-green-500', width: '100%' }
-}
-
-function PasswordStrengthBar({ strength }: { strength: ReturnType<typeof checkPasswordStrength> }) {
-  const { level, color, width } = getPasswordStrengthLevel(strength)
-  return (
-    <div className="mt-2">
-      <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
-        <div
-          className={`h-full ${color} transition-all duration-300`}
-          style={{ width }}
-        />
-      </div>
-      <p className="text-xs mt-1 text-gray-600">{level} password</p>
-    </div>
+        <button
+          type="submit"
+          disabled={loading || (formData.password.length > 0 && !passwordIsStrong)}
+          className="btn-primary mt-1 h-10 w-full"
+        >
+          {loading ? 'Creating your account…' : 'Create account'}
+        </button>
+      </form>
+    </AuthShell>
   )
 }
 
 function PasswordRequirement({ met, text }: { met: boolean; text: string }) {
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <li className={clsx('flex items-center gap-2 text-[13px]', met ? 'text-ok' : 'text-muted')}>
       {met ? (
-        <CheckCircle className="w-4 h-4 text-green-600 flex-shrink-0" />
+        <Check className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
       ) : (
-        <XCircle className="w-4 h-4 text-gray-300 flex-shrink-0" />
+        <Circle className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
       )}
-      <span className={met ? 'text-green-700' : 'text-gray-600'}>{text}</span>
-    </div>
+      <span>
+        {text}
+        <span className="sr-only">{met ? ', done' : ', not yet'}</span>
+      </span>
+    </li>
   )
 }

@@ -42,3 +42,17 @@ export function formatRelativeTime(date: Date): string {
 
   return `${days} days ago`;
 }
+
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * The API stores times in UTC but sends most of them without an offset
+ * ("2026-12-06T11:42:48.657882"), which browsers read as local time. Read a
+ * timestamp that has no offset as UTC. Date-only strings are already UTC.
+ * The fraction is cut to milliseconds so every browser parses it.
+ */
+export function parseServerDate(value: string): Date {
+  const iso = value.trim().replace(/(\.\d{3})\d+/, '$1')
+  return new Date(HAS_OFFSET.test(iso) || DATE_ONLY.test(iso) ? iso : `${iso}Z`)
+}

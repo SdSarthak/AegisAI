@@ -1,178 +1,141 @@
 import React, { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
 import axios from 'axios'
+import clsx from 'clsx'
+import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { useAuthStore } from '../stores/authStore'
 import { authApi } from '../services/api'
-import { Shield, Eye, EyeOff, AlertCircle } from 'lucide-react'
+import AuthShell from '../components/AuthShell'
 
-interface ValidationError {
-  field: string
-  message: string
-}
+type Field = 'email' | 'password' | 'general'
 
 export default function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { setAuth } = useAuthStore()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [errors, setErrors] = useState<ValidationError[]>([])
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({})
   const [loading, setLoading] = useState(false)
 
-  const setError = (message: string) => {
-    setErrors([{ field: 'general', message }])
-  }
+  const navState = location.state as { from?: string; registered?: boolean } | null
+  const from = navState?.from
+  const justRegistered = !!navState?.registered
+  const redirectTo = from && from.startsWith('/') && !from.startsWith('//') ? from : '/'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setErrors([])
-
-    const trimmedEmail = email.trim()
-    const validationErrors: ValidationError[] = []
-
-    if (!trimmedEmail) {
-      validationErrors.push({ field: 'email', message: 'Email is required.' })
-    }
-
-    if (!password) {
-      validationErrors.push({ field: 'password', message: 'Password is required.' })
-    }
-
-    if (validationErrors.length > 0) {
-      setErrors(validationErrors)
-      return
-    }
+    const next: Partial<Record<Field, string>> = {}
+    if (!email.trim()) next.email = 'Enter your email address.'
+    if (!password) next.password = 'Enter your password.'
+    setErrors(next)
+    if (Object.keys(next).length > 0) return
 
     setLoading(true)
-
     try {
-      const tokenData = await authApi.login(email, password)
+      const tokenData = await authApi.login(email.trim(), password)
       setAuth(tokenData.access_token, null)
       const user = await authApi.getMe()
       setAuth(tokenData.access_token, user)
-      navigate('/')
+      navigate(redirectTo, { replace: true })
     } catch (err) {
+      let message = 'Something went wrong. Please try again.'
       if (axios.isAxiosError(err)) {
         const status = err.response?.status
-        if (status === 401 || status === 403) {
-          setError('Invalid email or password.')
-        } else if (status && status >= 500) {
-          setError('Server error, please try again later.')
-        } else if (!err.response) {
-          setError('Unable to connect to server.')
-        } else {
-          setError(err.response.data?.detail ?? 'Something went wrong. Please try again.')
-        }
-      } else {
-        setError('Something went wrong. Please try again.')
+        if (status === 401 || status === 403) message = 'That email and password don’t match an account.'
+        else if (status === 429) message = 'Too many attempts. Wait a minute, then try again.'
+        else if (status && status >= 500) message = 'The server had a problem. Please try again in a moment.'
+        else if (!err.response) message = 'Can’t reach the server. Check that the API is running.'
+        else if (typeof err.response.data?.detail === 'string') message = err.response.data.detail
       }
+      setErrors({ general: message })
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-      <div className="max-w-md w-full space-y-8 p-8 bg-white dark:bg-gray-800 rounded-xl shadow-lg">
-        <div className="text-center">
-          <div className="flex justify-center">
-            <Shield className="w-12 h-12 text-primary-600" />
+    <AuthShell>
+      <h1 className="display text-[26px] leading-tight">Sign in</h1>
+      <p className="mt-1.5 text-muted">
+        New to AegisAI?{' '}
+        <Link to="/register" className="link">
+          Create an account
+        </Link>
+      </p>
+
+      <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
+        {justRegistered && !errors.general && (
+          <div role="status" className="flex items-start gap-2.5 rounded-md border border-ok/30 bg-ok/5 px-3 py-2.5 text-sm text-ink">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 flex-none text-ok" aria-hidden="true" />
+            Your account is ready. Sign in to continue.
           </div>
-          <h2 className="mt-4 text-3xl font-bold text-gray-900 dark:text-white">
-            EU AI Act Compliance
-          </h2>
-          <p className="mt-2 text-gray-600 dark:text-gray-400">Sign in to your account</p>
+        )}
+        {errors.general && (
+          <div role="alert" className="flex items-start gap-2.5 rounded-md border border-danger/30 bg-danger/5 px-3 py-2.5 text-sm text-ink">
+            <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-danger" aria-hidden="true" />
+            {errors.general}
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="email" className="label">
+            Work email
+          </label>
+          <input
+            id="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={!!errors.email}
+            aria-describedby={errors.email ? 'email-error' : undefined}
+            className={clsx('field h-10', errors.email && 'field-invalid')}
+          />
+          {errors.email && (
+            <p id="email-error" className="field-error">
+              {errors.email}
+            </p>
+          )}
         </div>
 
-        <form className="space-y-6" onSubmit={handleSubmit}>
-          {errors.some((e: ValidationError) => e.field === 'general') && (
-            <div className="p-3 flex items-start gap-3 text-sm bg-red-50 rounded-lg border border-red-200">
-              <AlertCircle className="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
-              <div className="text-red-700">
-                {errors.find((e: ValidationError) => e.field === 'general')?.message}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={`mt-1 block w-full px-3 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500${
-                errors.some((e: ValidationError) => e.field === 'email')
-                  ? 'border-red-300 bg-red-50'
-                  : 'border-gray-300'
-              }`}
-            />
-            {errors.some((e: ValidationError) => e.field === 'email') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'email')?.message}
-              </p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-              Password
-            </label>
-            <div className="relative mt-1">
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={`block w-full pl-3 pr-10 py-2 border rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500 ${
-                  errors.some((e: ValidationError) => e.field === 'password')
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300'
-                }`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 focus:outline-none"
-              >
-                {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-              </button>
-            </div>
-            {errors.some((e: ValidationError) => e.field === 'password') && (
-              <p className="mt-1 text-sm text-red-600">
-                {errors.find((e: ValidationError) => e.field === 'password')?.message}
-              </p>
-            )}
+        <div>
+          <label htmlFor="password" className="label">
+            Password
+          </label>
+          <div className="relative">
             <input
               id="password"
-              type="password"
-              required
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="mt-1 block w-full px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-lg shadow-sm focus:ring-primary-500 focus:border-primary-500"
+              aria-invalid={!!errors.password}
+              aria-describedby={errors.password ? 'password-error' : undefined}
+              className={clsx('field h-10 pr-16', errors.password && 'field-invalid')}
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-pressed={showPassword}
+              aria-controls="password"
+              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+            >
+              {showPassword ? 'Hide' : 'Show'}
+            </button>
           </div>
+          {errors.password && (
+            <p id="password-error" className="field-error">
+              {errors.password}
+            </p>
+          )}
+        </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2 px-4 border border-transparent rounded-lg shadow-sm text-white bg-primary-600 hover:bg-primary-700 focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50"
-          >
-            {loading ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
-
-        <p className="text-center text-sm text-gray-600 dark:text-gray-400">
-          Don't have an account?{' '}
-          <Link to="/register" className="text-primary-600 hover:text-primary-500">
-            Sign up
-          </Link>
-        </p>
-      </div>
-    </div>
+        <button type="submit" disabled={loading} className="btn-primary mt-1 h-10 w-full">
+          {loading ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </AuthShell>
   )
 }

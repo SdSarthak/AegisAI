@@ -1,45 +1,312 @@
-import React, { useState } from 'react'
-import {
- useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { aiSystemsApi } from '../services/api'
-import { Bot, Plus, Trash2, Edit, Search, Filter, ArrowUpDown, X, Download, SearchX } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { isAxiosError } from 'axios'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Bot, ChevronLeft, ChevronRight, Download, Pencil, Plus, Search, SearchX, Trash2, X } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
-import EmptyState from '../components/EmptyState'
+import { aiSystemsApi } from '../services/api'
+import {
+  ComplianceStatus,
+  Empty,
+  ErrorState,
+  PageHeader,
+  ProgressBar,
+  RiskBadge,
+  SkeletonRows,
+  Spinner,
+} from '../components/ui'
+import { RISK, RISK_ORDER, STATUS, statusMeta } from '../utils/risk'
+import { notify } from '../utils/toast'
+import { parseServerDate } from '../utils/date'
 
 interface AISystem {
   id: number
   name: string
-  description: string | null
   use_case: string | null
   sector: string | null
   risk_level: string | null
   compliance_status: string
-  compliance_score: number
-  updated_at: string
+  /** 0 to 100, null until the system has been assessed */
+  compliance_score: number | null
+  /** The list endpoint does not send these two. The single-system endpoint does. */
+  description?: string | null
+  updated_at?: string | null
 }
 
-const RISK_CHIPS: { value: string; label: string }[] = [
-  { value: '', label: 'All' },
-  { value: 'minimal', label: 'Minimal Risk' },
-  { value: 'limited', label: 'Limited Risk' },
-  { value: 'high', label: 'High Risk' },
-  { value: 'unacceptable', label: 'Unacceptable Risk' },
+type SystemRecord = Pick<AISystem, 'name' | 'description' | 'use_case' | 'sector'>
+
+type SystemFields = { name: string; description: string; use_case: string; sector: string }
+
+const EMPTY_FORM: SystemFields = { name: '', description: '', use_case: '', sector: '' }
+
+const toFields = (system: SystemRecord): SystemFields => ({
+  name: system.name,
+  description: system.description ?? '',
+  use_case: system.use_case ?? '',
+  sector: system.sector ?? '',
+})
+
+const SECTORS = ['HR Tech', 'Finance', 'Healthcare', 'Education', 'Legal', 'Marketing', 'Other']
+
+const USE_CASES = [
+  'CV Screening',
+  'Candidate Ranking',
+  'Performance Evaluation',
+  'Credit Scoring',
+  'Risk Assessment',
+  'Customer Service',
+  'Content Generation',
+  'Other',
 ]
+
+const SORT_OPTIONS = [
+  { value: 'created_at', label: 'Sort by date added' },
+  { value: 'name', label: 'Sort by name' },
+  { value: 'risk_level', label: 'Sort by risk tier' },
+  { value: 'compliance_score', label: 'Sort by score' },
+]
+
+/** A stored value that isn't in the list stays selectable, so saving keeps it. */
+function withCurrent(options: string[], current: string) {
+  return current && !options.includes(current) ? [current, ...options] : options
+}
+
+/** The message the API sent back, or the fallback when there isn't one. */
+function apiErrorMessage(error: unknown, fallback: string): string {
+  if (isAxiosError(error)) {
+    const detail: unknown = error.response?.data?.detail
+    if (typeof detail === 'string' && detail) return detail
+    if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') return detail[0].msg
+  }
+  return fallback
+}
+
+/**
+ * Modal on the native <dialog> element: the page behind it is inert, focus
+ * moves to the first control and Escape closes it. Mount it to open it,
+ * unmount it to close it; focus then goes back to whatever opened it.
+ */
+function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+
+  useEffect(() => {
+    const dialog = ref.current
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      opener?.focus()
+    }
+  }, [])
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        // Escape: let React state do the closing so the two never disagree
+        e.preventDefault()
+        onClose()
+      }}
+      onClose={() => {
+        // Closed without a cancel event. Skip the late close event that
+        // StrictMode's remount leaves behind, when the dialog is open again.
+        if (!ref.current?.open) onClose()
+      }}
+      className="sheet m-auto w-[calc(100%-2rem)] max-w-md p-6 text-ink backdrop:bg-black/40"
+    >
+      <h2 id={titleId} className="display text-lg leading-tight">
+        {title}
+      </h2>
+      {children}
+    </dialog>
+  )
+}
+
+/** The fields shared by the add and edit dialogs. */
+function SystemForm({
+  value,
+  onChange,
+  onSubmit,
+  onCancel,
+  submitLabel,
+  pendingLabel,
+  pending,
+  error,
+}: {
+  value: SystemFields
+  onChange: (value: SystemFields) => void
+  onSubmit: () => void
+  onCancel: () => void
+  submitLabel: string
+  pendingLabel: string
+  pending: boolean
+  error: string | null
+}) {
+  const id = useId()
+  const set =
+    (key: keyof SystemFields) =>
+    (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+      onChange({ ...value, [key]: e.target.value })
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        onSubmit()
+      }}
+      className="mt-5 space-y-4"
+    >
+      <div>
+        <label htmlFor={`${id}-name`} className="label">
+          Name
+        </label>
+        <input
+          id={`${id}-name`}
+          type="text"
+          required
+          autoFocus
+          value={value.name}
+          onChange={set('name')}
+          className="field"
+          placeholder="For example, CV screening model"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${id}-description`} className="label">
+          Description <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <textarea
+          id={`${id}-description`}
+          rows={3}
+          value={value.description}
+          onChange={set('description')}
+          className="field"
+          placeholder="What it does, in a sentence or two"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${id}-sector`} className="label">
+          Sector <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <select id={`${id}-sector`} value={value.sector} onChange={set('sector')} className="field">
+          <option value="">Select a sector</option>
+          {withCurrent(SECTORS, value.sector).map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor={`${id}-use-case`} className="label">
+          Use case <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <select id={`${id}-use-case`} value={value.use_case} onChange={set('use_case')} className="field">
+          <option value="">Select a use case</option>
+          {withCurrent(USE_CASES, value.use_case).map((u) => (
+            <option key={u} value={u}>
+              {u}
+            </option>
+          ))}
+        </select>
+      </div>
+      {error && (
+        <p role="alert" className="field-error">
+          {error}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={onCancel} className="btn-secondary">
+          Cancel
+        </button>
+        <button type="submit" disabled={pending} className="btn-primary">
+          {pending ? pendingLabel : submitLabel}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+/**
+ * Edit form for one system. The list leaves out the description, so this
+ * loads the full record first and fills the form from it.
+ */
+function EditSystemForm({
+  systemId,
+  onSubmit,
+  onCancel,
+  pending,
+  error,
+}: {
+  systemId: number
+  onSubmit: (fields: SystemFields) => void
+  onCancel: () => void
+  pending: boolean
+  error: string | null
+}) {
+  const detail = useQuery({
+    queryKey: ['ai-system', String(systemId)],
+    queryFn: (): Promise<SystemRecord> => aiSystemsApi.get(systemId),
+    // Queries stay fresh for 5 minutes app-wide, and a cached copy can be
+    // older than the last save, so always read the stored record again
+    refetchOnMount: 'always',
+  })
+  const [draft, setDraft] = useState<SystemFields | null>(null)
+  if (draft === null && detail.isSuccess && detail.isFetchedAfterMount) {
+    setDraft(toFields(detail.data))
+  }
+
+  if (draft) {
+    return (
+      <SystemForm
+        value={draft}
+        onChange={setDraft}
+        onSubmit={() => onSubmit(draft)}
+        onCancel={onCancel}
+        submitLabel="Save changes"
+        pendingLabel="Saving…"
+        pending={pending}
+        error={error}
+      />
+    )
+  }
+
+  if (detail.isError) {
+    return (
+      <div className="mt-4">
+        <p role="alert" className="field-error">
+          {apiErrorMessage(detail.error, 'This system couldn’t be loaded.')}
+        </p>
+        <div className="mt-6 flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="btn-secondary">
+            Cancel
+          </button>
+          <button type="button" onClick={() => detail.refetch()} className="btn-primary">
+            Try again
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return <Spinner label="Loading details" className="mt-5" />
+}
 
 export default function AISystems() {
   const queryClient = useQueryClient()
   const [showModal, setShowModal] = useState(false)
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    use_case: '',
-    sector: '',
-  })
+  const [formData, setFormData] = useState(EMPTY_FORM)
   const [searchTerm, setSearchTerm] = useState('')
   const [riskFilter, setRiskFilter] = useState('')
   const [complianceFilter, setComplianceFilter] = useState('')
+  // "Not ready" is every status except compliant. The API filters on one
+  // status at a time, so this one applies to the rows of the loaded page.
+  const [notReady, setNotReady] = useState(false)
   const [sortBy, setSortBy] = useState('created_at')
   const [order, setOrder] = useState('desc')
+  const [systemToEdit, setSystemToEdit] = useState<AISystem | null>(null)
   const [systemToDelete, setSystemToDelete] = useState<AISystem | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const [exporting, setExporting] = useState(false)
@@ -65,7 +332,6 @@ export default function AISystems() {
       setExporting(false)
     }
   }
-
 
   const limit = 10
 
@@ -95,7 +361,19 @@ export default function AISystems() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ai-systems'] })
       setShowModal(false)
-      setFormData({ name: '', description: '', use_case: '', sector: '' })
+      setFormData(EMPTY_FORM)
+    },
+  })
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, fields: { name, description, use_case, sector } }: { id: number; fields: SystemFields }) =>
+      aiSystemsApi.update(id, { name, description, use_case, sector }),
+    onSuccess: (updated, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['ai-systems'] })
+      // The assessment page reads this record too
+      queryClient.setQueryData(['ai-system', String(id)], updated)
+      notify.success('Saved')
+      setSystemToEdit(null)
     },
   })
 
@@ -107,495 +385,450 @@ export default function AISystems() {
     },
   })
 
-  const filteredSystems = systems
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    createMutation.mutate(formData)
+  // Closing a dialog drops a failed attempt's error so it doesn't show next time
+  const closeAddDialog = () => {
+    setShowModal(false)
+    if (createMutation.isError) createMutation.reset()
+  }
+  const closeEditDialog = () => {
+    setSystemToEdit(null)
+    if (updateMutation.isError) updateMutation.reset()
+  }
+  const closeDeleteDialog = () => {
+    setSystemToDelete(null)
+    if (deleteMutation.isError) deleteMutation.reset()
   }
 
-  const sectors = [
-    'HR Tech',
-    'Finance',
-    'Healthcare',
-    'Education',
-    'Legal',
-    'Marketing',
-    'Other',
-  ]
+  const visibleSystems = notReady
+    ? systems.filter((s) => s.compliance_status !== 'compliant')
+    : systems
+  const hasFilters = Boolean(searchTerm || riskFilter || complianceFilter || notReady)
+  const hasNextPage = systems.length >= limit
+  const showUpdated = visibleSystems.some((s) => s.updated_at)
 
-  const useCases = [
-    'CV Screening',
-    'Candidate Ranking',
-    'Performance Evaluation',
-    'Credit Scoring',
-    'Risk Assessment',
-    'Customer Service',
-    'Content Generation',
-    'Other',
-  ]
-
-  const getRiskBadge = (riskLevel: string | null) => {
-    switch (riskLevel) {
-      case 'unacceptable':
-        return {
-          label: 'Unacceptable',
-          className: 'bg-red-100 text-red-700',
-        }
-      case 'high':
-        return {
-          label: 'High',
-          className: 'bg-orange-100 text-orange-700',
-        }
-      case 'limited':
-        return {
-          label: 'Limited',
-          className: 'bg-yellow-100 text-yellow-700',
-        }
-      case 'minimal':
-        return {
-          label: 'Minimal',
-          className: 'bg-green-100 text-green-700',
-        }
-      default:
-        return {
-          label: 'Unknown',
-          className: 'bg-gray-100 text-gray-700',
-        }
-    }
+  // Every filter change goes back to page 1 (issue #632)
+  const showAll = () => {
+    setRiskFilter('')
+    setNotReady(false)
+    setCurrentPage(1)
   }
+  const showHighRisk = () => {
+    setRiskFilter('high')
+    setNotReady(false)
+    setCurrentPage(1)
+  }
+  const showNotReady = () => {
+    setRiskFilter('')
+    setComplianceFilter('')
+    setNotReady(true)
+    setCurrentPage(1)
+  }
+  const clearFilters = () => {
+    setSearchTerm('')
+    setRiskFilter('')
+    setComplianceFilter('')
+    setNotReady(false)
+    setCurrentPage(1)
+  }
+
+  // The list endpoint returns one page and no total, so counts only show
+  // when that page holds every system and no risk or status filter narrows
+  // it. A count taken from part of the list would understate the real one.
+  const countsKnown =
+    !isLoading && !isError && currentPage === 1 && !hasNextPage && !riskFilter && !complianceFilter
+
+  const chips = [
+    {
+      label: 'All',
+      count: systems.length,
+      pressed: !riskFilter && !notReady,
+      onClick: showAll,
+    },
+    {
+      label: 'High risk',
+      count: systems.filter((s) => s.risk_level?.toLowerCase() === 'high').length,
+      pressed: riskFilter === 'high' && !notReady,
+      onClick: showHighRisk,
+    },
+    {
+      label: 'Not ready',
+      count: systems.filter((s) => s.compliance_status !== 'compliant').length,
+      pressed: notReady,
+      onClick: showNotReady,
+    },
+  ]
+
+  const exportButton = (
+    <button type="button" onClick={handleExport} disabled={exporting} className="btn-secondary">
+      <Download className="h-4 w-4" aria-hidden="true" />
+      {exporting ? 'Exporting…' : 'Export CSV'}
+    </button>
+  )
+
+  const addButton = (
+    <button type="button" onClick={() => setShowModal(true)} className="btn-primary">
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      Add AI system
+    </button>
+  )
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-white">AI Systems</h1>
-          <p className="text-gray-600 dark:text-gray-400">Manage your AI systems for compliance tracking</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleExport}
-            disabled={exporting}
-            className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Download className="w-5 h-5" />
-            {exporting ? 'Exporting...' : 'Export CSV'}
-          </button>
-          <button
-            onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-          >
-            <Plus className="w-5 h-5" />
-            Add AI System
-          </button>
-        </div>
-      </div>
+    <div>
+      <PageHeader
+        title="AI systems"
+        subtitle="Everything your company runs that uses AI, and where each one stands."
+        actions={
+          <>
+            {exportButton}
+            {addButton}
+          </>
+        }
+      />
 
-      {/* Quick Filter Chips (Risk Level) */}
-      <div className="flex flex-wrap gap-2">
-        {RISK_CHIPS.map((chip) => {
-          const isActive = riskFilter === chip.value
-          return (
+      <div className="mb-4 space-y-3">
+        <div role="group" aria-label="Quick filters" className="flex flex-wrap gap-2">
+          {chips.map((chip) => (
             <button
-              key={chip.value || 'all'}
+              key={chip.label}
               type="button"
-              onClick={() => {
-                setRiskFilter(chip.value)
-                setCurrentPage(1)
-              }}
-              aria-pressed={isActive}
-              className={`px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${
-                isActive
-                  ? 'bg-primary-600 text-white border-primary-600'
-                  : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-primary-300 hover:text-primary-700'
-              }`}
+              onClick={chip.onClick}
+              aria-pressed={chip.pressed}
+              className="chip"
             >
               {chip.label}
+              {countsKnown && <span className="tabular-nums opacity-70">{chip.count}</span>}
             </button>
-          )
-        })}
-      </div>
-
-      {/* Search and Filters */}
-      <div className="flex flex-col md:flex-row gap-4 bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search AI systems..."
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value)
-              setCurrentPage(1) // Reset pagination on search input
-            }}
-            className="w-full pl-10 pr-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none transition-all"
-          />
+          ))}
         </div>
-        <div className="flex flex-wrap gap-3">
-          <div className="relative">
-            <Filter className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <select
-              value={riskFilter}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[14rem] flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search AI systems"
+              placeholder="Search by name or description"
+              value={searchTerm}
               onChange={(e) => {
-                setRiskFilter(e.target.value)
-                setCurrentPage(1) // Fix for Issue #632: Reset page context on filter change
+                setSearchTerm(e.target.value)
+                setCurrentPage(1)
               }}
-              className="pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none transition-all appearance-none cursor-pointer"
-            >
-              <option value="">All Risk Levels</option>
-              <option value="unacceptable">Unacceptable Risk</option>
-              <option value="high">High Risk</option>
-              <option value="limited">Limited Risk</option>
-              <option value="minimal">Minimal Risk</option>
-            </select>
+              className="field pl-9"
+            />
           </div>
-          <div className="relative">
-            <Bot className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <select
-              value={complianceFilter}
-              onChange={(e) => {
-                setComplianceFilter(e.target.value)
-                setCurrentPage(1) // Fix for Issue #632: Reset page context on filter change
-              }}
-              className="pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none transition-all appearance-none cursor-pointer"
-            >
-              <option value="">All Statuses</option>
-              <option value="not_started">Not Started</option>
-              <option value="in_progress">In Progress</option>
-              <option value="under_review">Under Review</option>
-              <option value="compliant">Compliant</option>
-              <option value="non_compliant">Non Compliant</option>
-            </select>
-          </div>
-          <div className="relative">
-            <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+          <select
+            aria-label="Risk tier"
+            value={riskFilter}
+            onChange={(e) => {
+              setRiskFilter(e.target.value)
+              setCurrentPage(1)
+            }}
+            className="field w-auto"
+          >
+            <option value="">All risk tiers</option>
+            {RISK_ORDER.map((level) => (
+              <option key={level} value={level}>
+                {RISK[level].label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Status"
+            value={complianceFilter}
+            onChange={(e) => {
+              setComplianceFilter(e.target.value)
+              // A specific status replaces the "Not ready" chip
+              if (e.target.value) setNotReady(false)
+              setCurrentPage(1)
+            }}
+            className="field w-auto"
+          >
+            <option value="">All statuses</option>
+            {Object.entries(STATUS).map(([value, meta]) => (
+              <option key={value} value={value}>
+                {meta.label}
+              </option>
+            ))}
+          </select>
+          <div className="flex gap-2">
             <select
               id="sort-by-select"
+              aria-label="Sort by"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none transition-all appearance-none cursor-pointer"
+              className="field w-auto"
             >
-              <option value="created_at">Sort by Date</option>
-              <option value="name">Sort by Name</option>
-              <option value="risk_level">Sort by Risk Level</option>
-              <option value="compliance_score">Sort by Score</option>
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
             </select>
-          </div>
-          <div className="relative">
             <select
               id="sort-order-select"
+              aria-label="Sort order"
               value={order}
               onChange={(e) => setOrder(e.target.value)}
-              className="px-3 py-2 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none transition-all appearance-none cursor-pointer"
+              className="field w-auto"
             >
               <option value="desc">Descending</option>
               <option value="asc">Ascending</option>
             </select>
           </div>
-          {(searchTerm || riskFilter || complianceFilter) && (
-            <button
-              onClick={() => {
-                setSearchTerm('')
-                setRiskFilter('')
-                setComplianceFilter('')
-                setCurrentPage(1) // Clear state back to page 1
-              }}
-              className="flex items-center gap-1 px-3 py-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-all text-sm font-medium"
-            >
-              <X className="w-4 h-4" />
-              Clear
+          {hasFilters && (
+            <button type="button" onClick={clearFilters} className="btn-ghost btn-sm">
+              <X className="h-4 w-4" aria-hidden="true" />
+              Clear filters
             </button>
           )}
         </div>
       </div>
 
       {isLoading ? (
-        <div className="grid gap-4">
-          {[...Array(4)].map((_, index) => (
-            <div
-              key={index}
-              className="bg-white rounded-xl border border-gray-200 p-6 animate-pulse"
-            >
-              <div className="flex justify-between items-start">
-                <div className="space-y-3 flex-1">
-                  <div className="h-5 bg-gray-200 rounded w-1/3"></div>
-                  <div className="h-4 bg-gray-200 rounded w-2/3"></div>
-                  <div className="flex gap-2">
-                    <div className="h-5 w-20 bg-gray-200 rounded"></div>
-                    <div className="h-5 w-24 bg-gray-200 rounded"></div>
-                  </div>
-                </div>
-                <div className="w-10 h-10 bg-gray-200 rounded-lg"></div>
-              </div>
-            </div>
-          ))}
+        <div>
+          <p role="status" className="sr-only">
+            Loading AI systems
+          </p>
+          <SkeletonRows rows={5} />
         </div>
       ) : isError ? (
-        <div className="text-center py-12 bg-white rounded-xl border border-gray-200">
-          <Bot className="w-16 h-16 mx-auto mb-4 text-red-300" />
-          <h3 className="text-lg font-medium text-gray-900">Unable to load AI systems</h3>
-          <p className="text-gray-500 mt-1">
-            {error instanceof Error ? error.message : 'Please try again.'}
-          </p>
-          <button
-            onClick={() => refetch()}
-            className="mt-4 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-          >
-            Retry
-          </button>
-        </div>
-      ) : filteredSystems.length === 0 ? (
-        <EmptyState
-          icon={searchTerm || riskFilter || complianceFilter ? SearchX : Bot}
-          title={
-            searchTerm || riskFilter || complianceFilter
-              ? 'No matching AI systems'
-              : 'No AI systems yet'
-          }
-          message={
-            searchTerm || riskFilter || complianceFilter
-              ? 'Try adjusting your filters or search term'
-              : 'Add your first AI system to start tracking compliance'
-          }
-          action={
-            !searchTerm && !riskFilter && !complianceFilter ? (
-              <>
-                <button
-                  onClick={handleExport}
-                  disabled={exporting}
-                  className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Download className="w-5 h-5" />
-                  {exporting ? 'Exporting...' : 'Export CSV'}
-                </button>
-                <button
-                  onClick={() => setShowModal(true)}
-                  className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-                >
-                  <Plus className="w-5 h-5" />
-                  Add AI System
-                </button>
-              </>
-            ) : undefined
-          }
+        <ErrorState
+          title="Unable to load AI systems"
+          message={error instanceof Error ? error.message : 'Please try again.'}
+          onRetry={() => refetch()}
         />
+      ) : visibleSystems.length === 0 ? (
+        hasFilters ? (
+          <Empty
+            icon={SearchX}
+            title="No matching AI systems"
+            message="Try adjusting your filters or search term."
+          />
+        ) : (
+          <Empty
+            icon={Bot}
+            title="No AI systems yet"
+            message="Add your first AI system to start tracking compliance."
+            action={
+              <>
+                {exportButton}
+                {addButton}
+              </>
+            }
+          />
+        )
       ) : (
-        <div className="grid gap-4">
-          {filteredSystems.map((system: AISystem) => (
-            <div
-              key={system.id}
-              className="bg-white rounded-xl border border-gray-200 p-6"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-4 min-w-0 flex-1">
-                  <div className="p-3 bg-primary-50 rounded-lg shrink-0">
-                    <Bot className="w-6 h-6 text-primary-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="font-semibold text-gray-900 break-words">{system.name}</h3>
-                    {system.description && (
-                      <p className="text-gray-600 text-sm mt-1">{system.description}</p>
-                    )}
-                    {system.updated_at && (
-                      <p className="text-xs text-gray-400 mt-2">
-                        Updated{' '}
-                        {formatDistanceToNow(new Date(system.updated_at), {
-                          addSuffix: true,
-                        })}
-                      </p>
-                    )}
-                    <div className="flex items-center gap-3 mt-2">
-                      {system.sector && (
-                        <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">
-                          {system.sector}
-                        </span>
-                      )}
-                      {system.use_case && (
-                        <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded">
-                          {system.use_case}
-                        </span>
-                      )}
-                      {system.risk_level && (
-                        <span
-                          className={`text-xs px-2 py-1 rounded ${getRiskBadge(system.risk_level).className}`}
-                        >
-                          {getRiskBadge(system.risk_level).label}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button className="p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100">
-                    <Edit className="w-5 h-5" />
-                  </button>
-                  <button
-                    onClick={() => setSystemToDelete(system)}
-                    className="p-2 text-gray-400 hover:text-red-600 rounded-lg hover:bg-red-50"
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <caption className="sr-only">AI systems</caption>
+            <thead className="meta">
+              <tr className="border-b border-line-strong">
+                <th scope="col" className="whitespace-nowrap py-2 pr-4 text-left font-normal">
+                  System
+                </th>
+                <th scope="col" className="hidden whitespace-nowrap py-2 pr-4 text-left font-normal md:table-cell">
+                  Risk tier
+                </th>
+                <th scope="col" className="hidden whitespace-nowrap py-2 pr-4 text-left font-normal md:table-cell">
+                  Status
+                </th>
+                <th scope="col" className="hidden whitespace-nowrap py-2 pr-4 text-left font-normal md:table-cell">
+                  Score
+                </th>
+                {showUpdated && (
+                  <th
+                    scope="col"
+                    className="hidden whitespace-nowrap py-2 pr-4 text-left font-normal 2xl:table-cell"
                   >
-                    <Trash2 className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Compliance Progress */}
-              <div className="mt-4 pt-4 border-t border-gray-100">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-600">Compliance Score</span>
-                  <span className="font-medium">{system.compliance_score}%</span>
-                </div>
-                <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full ${system.compliance_score >= 80
-                        ? 'bg-green-500'
-                        : system.compliance_score >= 50
-                          ? 'bg-yellow-500'
-                          : 'bg-red-500'
-                      }`}
-                    style={{ width: `${system.compliance_score}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-          ))}
+                    Updated
+                  </th>
+                )}
+                <th scope="col" className="hidden py-2 md:table-cell">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleSystems.map((system) => {
+                const context = [system.use_case, system.sector].filter(Boolean).join(' · ')
+                const score =
+                  system.compliance_score == null ? null : Math.round(system.compliance_score)
+                // Rendered twice: under the name below md, in its own column from md
+                const actions = (
+                  <div className="flex items-center gap-0.5">
+                    <Link to={`/classification/${system.id}`} className="link mr-1 rounded px-1.5 py-1">
+                      {system.risk_level ? 'Reassess' : 'Assess'}
+                      <span className="sr-only"> {system.name}</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setSystemToEdit(system)}
+                      aria-label={`Edit ${system.name}`}
+                      className="btn-icon h-8 w-8"
+                    >
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSystemToDelete(system)}
+                      aria-label={`Delete ${system.name}`}
+                      className="btn-icon h-8 w-8 hover:text-danger"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )
+                return (
+                  <tr key={system.id} className="border-t border-line">
+                    <td className="py-3 md:pr-4">
+                      <p className="font-medium leading-snug text-ink [overflow-wrap:anywhere]">
+                        {system.name}
+                      </p>
+                      {context && <p className="meta mt-0.5 leading-snug">{context}</p>}
+                      {system.description && (
+                        <p className="meta mt-0.5 line-clamp-2 leading-snug">{system.description}</p>
+                      )}
+                      {/* Below md the other columns are hidden, so the name gets the full
+                          width and their content sits under it */}
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 md:hidden">
+                        <RiskBadge level={system.risk_level} />
+                        <ComplianceStatus status={system.compliance_status} />
+                        {score !== null && <span className="meta tabular-nums">Score {score}%</span>}
+                      </div>
+                      <div className="-ml-1.5 mt-1 md:hidden">{actions}</div>
+                    </td>
+                    <td className="hidden w-px whitespace-nowrap py-3 pr-4 md:table-cell">
+                      <RiskBadge level={system.risk_level} />
+                    </td>
+                    <td className="hidden w-px whitespace-nowrap py-3 pr-4 md:table-cell">
+                      <ComplianceStatus status={system.compliance_status} />
+                    </td>
+                    <td className="hidden w-px whitespace-nowrap py-3 pr-4 md:table-cell">
+                      {score === null ? (
+                        <span className="block w-10 text-right text-muted">
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">Not scored yet</span>
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="w-10 text-right tabular-nums">{score}%</span>
+                          <div className="hidden w-14 xl:block">
+                            <ProgressBar
+                              value={score}
+                              max={100}
+                              tone={statusMeta(system.compliance_status).tone}
+                              label={`Compliance score ${score} out of 100`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                    {showUpdated && (
+                      <td className="hidden w-px whitespace-nowrap py-3 pr-4 tabular-nums text-muted 2xl:table-cell">
+                        {system.updated_at
+                          ? formatDistanceToNow(parseServerDate(system.updated_at), { addSuffix: true })
+                          : '—'}
+                      </td>
+                    )}
+                    <td className="hidden w-px whitespace-nowrap py-3 md:table-cell">
+                      <div className="flex justify-end">{actions}</div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
       )}
 
-      <div className="flex items-center justify-between pt-4">
-        <button
-          onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-          disabled={currentPage === 1}
-          className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-        >
-          Previous
-        </button>
+      {(currentPage > 1 || hasNextPage) && (
+        <nav aria-label="Pages" className="flex items-center justify-between border-t border-line pt-4">
+          <button
+            type="button"
+            onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
+            disabled={currentPage === 1}
+            className="btn-secondary btn-sm"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            Previous
+          </button>
+          <span className="meta tabular-nums">Page {currentPage}</span>
+          <button
+            type="button"
+            onClick={() => setCurrentPage((prev) => prev + 1)}
+            disabled={!hasNextPage}
+            className="btn-secondary btn-sm"
+          >
+            Next
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </nav>
+      )}
 
-        <span className="text-sm font-medium text-gray-700">
-          Page {currentPage}
-        </span>
-
-        <button
-          onClick={() => setCurrentPage((prev) => prev + 1)}
-          disabled={systems.length < limit}
-          className="px-4 py-2 border border-gray-300 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50"
-        >
-          Next
-        </button>
-      </div>
-
-      {/* Delete Confirmation Modal */}
       {systemToDelete && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-lg font-semibold text-gray-900 mb-2">
-              Delete AI System
-            </h2>
-            <p className="text-gray-600">
-              Are you sure you want to delete {systemToDelete.name}? This cannot be undone.
+        <Dialog title="Delete AI system" onClose={closeDeleteDialog}>
+          <p className="mt-2 text-muted">
+            Are you sure you want to delete{' '}
+            <span className="font-medium text-ink [overflow-wrap:anywhere]">{systemToDelete.name}</span>? This
+            cannot be undone.
+          </p>
+          {deleteMutation.isError && (
+            <p role="alert" className="field-error">
+              {apiErrorMessage(deleteMutation.error, 'The system couldn’t be deleted. Try again.')}
             </p>
-            <div className="flex justify-end gap-3 pt-6">
-              <button
-                type="button"
-                onClick={() => setSystemToDelete(null)}
-                className="px-4 py-2 text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => deleteMutation.mutate(systemToDelete.id)}
-                disabled={deleteMutation.isPending}
-                className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
-              >
-                Delete
-              </button>
-            </div>
+          )}
+          <div className="mt-6 flex justify-end gap-2">
+            <button type="button" onClick={closeDeleteDialog} className="btn-secondary">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => deleteMutation.mutate(systemToDelete.id)}
+              disabled={deleteMutation.isPending}
+              className="btn-danger"
+            >
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete'}
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
 
-      {/* Add Modal */}
+      {systemToEdit && (
+        <Dialog title="Edit AI system" onClose={closeEditDialog}>
+          <EditSystemForm
+            systemId={systemToEdit.id}
+            onSubmit={(fields) => updateMutation.mutate({ id: systemToEdit.id, fields })}
+            onCancel={closeEditDialog}
+            pending={updateMutation.isPending}
+            error={
+              updateMutation.isError
+                ? apiErrorMessage(updateMutation.error, 'Your changes couldn’t be saved. Try again.')
+                : null
+            }
+          />
+        </Dialog>
+      )}
+
       {showModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-6 w-full max-w-md">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">
-              Add AI System
-            </h2>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  System Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                  placeholder="e.g., CV Screening AI"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Description
-                </label>
-                <textarea
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                  rows={3}
-                  placeholder="Brief description of what your AI system does"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Sector
-                </label>
-                <select
-                  value={formData.sector}
-                  onChange={(e) => setFormData({ ...formData, sector: e.target.value })}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                >
-                  <option value="">Select sector...</option>
-                  {sectors.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Use Case
-                </label>
-                <select
-                  value={formData.use_case}
-                  onChange={(e) => setFormData({ ...formData, use_case: e.target.value })}
-                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-primary-500 focus:border-primary-500"
-                >
-                  <option value="">Select use case...</option>
-                  {useCases.map((u) => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-lg"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={createMutation.isPending}
-                  className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50"
-                >
-                  {createMutation.isPending ? 'Adding...' : 'Add System'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <Dialog title="Add AI system" onClose={closeAddDialog}>
+          <SystemForm
+            value={formData}
+            onChange={setFormData}
+            onSubmit={() => createMutation.mutate(formData)}
+            onCancel={closeAddDialog}
+            submitLabel="Add system"
+            pendingLabel="Adding…"
+            pending={createMutation.isPending}
+            error={
+              createMutation.isError
+                ? apiErrorMessage(createMutation.error, 'The system couldn’t be added. Try again.')
+                : null
+            }
+          />
+        </Dialog>
       )}
     </div>
   )
