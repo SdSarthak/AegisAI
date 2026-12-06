@@ -114,7 +114,7 @@ export default function Notifications() {
             return (
               <li key={n.id} className="rule-row items-start py-3.5">
                 <Icon
-                  className={clsx('mt-[3px] h-[18px] w-[18px] flex-none', TONE_TEXT[type.tone])}
+                  className={clsx('mt-[0.1875rem] h-[1.125rem] w-[1.125rem] flex-none', TONE_TEXT[type.tone])}
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />

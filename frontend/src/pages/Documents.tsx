@@ -520,7 +520,7 @@ export default function Documents() {
       {documentToDelete && (
         <Dialog labelledBy="delete-document-title" onClose={() => setDocumentToDelete(null)} className="max-w-md">
           <div className="px-5 pb-5 pt-5 sm:px-6 sm:pt-6">
-            <h2 id="delete-document-title" className="display text-[19px] leading-tight">
+            <h2 id="delete-document-title" className="display text-[1.1875rem] leading-tight">
               Delete this document?
             </h2>
             <p className="mt-2 break-words text-muted">
@@ -562,7 +562,7 @@ export default function Documents() {
             }}
           >
             <div className="px-5 pt-5 sm:px-6 sm:pt-6">
-              <h2 id="generate-document-title" className="display text-[19px] leading-tight">
+              <h2 id="generate-document-title" className="display text-[1.1875rem] leading-tight">
                 Generate document
               </h2>
               <p className="mt-1 text-sm text-muted">

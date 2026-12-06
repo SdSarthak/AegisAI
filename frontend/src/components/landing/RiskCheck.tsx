@@ -58,7 +58,7 @@ export default function RiskCheck() {
       <div className="border-t border-line bg-canvas px-4 py-5 sm:px-6">
         <div className="flex flex-col-reverse items-start gap-4 sm:flex-row sm:justify-between sm:gap-6">
           <div aria-live="polite" aria-atomic="true" className="min-w-0">
-            <p className="display text-[22px] leading-tight">{meta.label}</p>
+            <p className="display text-[1.375rem] leading-tight">{meta.label}</p>
             <p className="meta mt-1">{sample.basis}</p>
             <p className="mt-3 flex items-center gap-2 text-sm text-ink">
               <CalendarClock className="h-4 w-4 flex-none" strokeWidth={1.75} aria-hidden="true" />
@@ -70,7 +70,7 @@ export default function RiskCheck() {
         </div>
 
         <p className="mt-5 text-sm font-medium text-ink">What you’d have to do</p>
-        <ul className="mt-2 max-w-[60ch] list-disc space-y-1 pl-5 text-[15px] marker:text-muted">
+        <ul className="mt-2 max-w-[60ch] list-disc space-y-1 pl-5 text-[0.9375rem] marker:text-muted">
           {meta.duties.map((duty) => (
             <li key={duty}>{duty}</li>
           ))}

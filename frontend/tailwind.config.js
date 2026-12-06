@@ -66,7 +66,7 @@ export default {
         '2xl': '0.75rem',
       },
       maxWidth: {
-        page: '72rem',
+        page: '80rem',
       },
     },
   },

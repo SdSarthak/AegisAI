@@ -166,7 +166,7 @@ function HunkViewer({
 
   if (viewType === 'unified') {
     return (
-      <div className="font-mono text-[13px] leading-6">
+      <div className="font-mono text-[0.8125rem] leading-6">
         <div className="flex flex-wrap gap-x-5 border-b border-line px-4 py-2 font-sans text-xs text-muted">
           <span>
             <span className="font-mono text-danger">−</span> {oldLabel}
@@ -199,7 +199,7 @@ function HunkViewer({
   const rows = buildSplitRows(hunks)
 
   return (
-    <div className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)] font-mono text-[13px] leading-6">
+    <div className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)] font-mono text-[0.8125rem] leading-6">
       <div className="col-span-2 border-b border-r border-line px-3 py-2 font-sans text-xs text-muted">
         {oldLabel}
       </div>

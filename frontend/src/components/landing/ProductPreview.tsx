@@ -22,14 +22,14 @@ export default function ProductPreview() {
       <figcaption className="sr-only">Preview of the AegisAI overview screen, with example data</figcaption>
       <div
         aria-hidden="true"
-        className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-[13px] text-muted sm:px-5"
+        className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-[0.8125rem] text-muted sm:px-5"
       >
         <span>Example workspace</span>
         <span>Overview</span>
       </div>
 
       <div className="px-4 pb-5 pt-4 sm:px-5">
-        <p className="display text-[19px] leading-snug">4 of 7 systems are ready for {DEADLINE}</p>
+        <p className="display text-[1.1875rem] leading-snug">4 of 7 systems are ready for {DEADLINE}</p>
         <SegmentBar
           className="mt-3"
           label={SUMMARY}

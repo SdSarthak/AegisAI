@@ -553,7 +553,7 @@ export default function AISystems() {
               </option>
             ))}
           </select>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <select
               id="sort-by-select"
               aria-label="Sort by"

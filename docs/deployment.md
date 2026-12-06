@@ -43,14 +43,16 @@ Never change `SECRET_KEY` after the first deploy. Doing so logs everyone out, an
 
 `frontend/vercel.json` forwards `/api/*` and `/health` to the Render service. The browser only ever talks to the Vercel site, so there is no API URL to configure and no CORS to set up. While the backend wakes from sleep, Vercel waits up to 120 seconds for it.
 
-In the Vercel project settings:
+The hosted site is https://aegis-ai-two-indol.vercel.app. To set up a Vercel project:
 
-1. **Git:** connect the `SdSarthak/AegisAI` repository, and set **Production Branch** to `prod` so the frontend and backend release together.
-2. **General → Root Directory:** `frontend`.
-3. **Environment Variables:** leave `VITE_API_BASE_URL` unset, and delete it if you added it earlier. When it is set, the browser calls that URL directly instead of going through the forwarding.
-4. **Redeploy** the latest production deployment.
+1. **Add New → Project**, and import `SdSarthak/AegisAI`. Vercel lists the apps it finds in the repository. Click **Import single project** next to `frontend`, not **Services**: the backend runs on Render.
+2. Check that **Root Directory** is `frontend` and the preset is **Vite**. Add no environment variables, then click **Deploy**.
+3. **Settings → Environments → Production → Branch Tracking:** enter `prod` and save, so the frontend and backend release together. Vercel only accepts a branch it has deployed. If it says "No deployments found", push to `prod` first, or use **Deployments → Create Deployment** with `prod`.
+4. Put the site's production domain into `FRONTEND_URL` and `CORS_ORIGINS` in `render.yaml`.
 
-`FRONTEND_URL` in `render.yaml` is where the backend sends people back to after Google or GitHub sign-in. `CORS_ORIGINS` only matters if you set `VITE_API_BASE_URL`.
+Leave `VITE_API_BASE_URL` unset. When it is set, the browser calls that URL directly instead of going through the forwarding.
+
+`FRONTEND_URL` is where the backend sends people back to after Google or GitHub sign-in. `CORS_ORIGINS` only matters if `VITE_API_BASE_URL` is set.
 
 ## Limits of the free setup
 

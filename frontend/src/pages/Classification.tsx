@@ -472,7 +472,7 @@ export default function Classification() {
             <h2
               ref={headingRef}
               tabIndex={-1}
-              className="text-[17px] font-semibold leading-snug text-ink focus:outline-none"
+              className="text-[1.0625rem] font-semibold leading-snug text-ink focus:outline-none"
             >
               {s.question}
             </h2>
@@ -521,7 +521,7 @@ export default function Classification() {
                           {option.help}
                         </span>
                         {option.note && (
-                          <span id={`${optionId}-note`} className="mt-1 block text-[13px] text-ink">
+                          <span id={`${optionId}-note`} className="mt-1 block text-[0.8125rem] text-ink">
                             {option.note}
                           </span>
                         )}
@@ -605,7 +605,7 @@ export default function Classification() {
                 id="assessment-result"
                 ref={headingRef}
                 tabIndex={-1}
-                className="display mt-1 text-[26px] leading-tight focus:outline-none"
+                className="display mt-1 text-[1.625rem] leading-tight focus:outline-none"
               >
                 {meta.label}
               </h2>

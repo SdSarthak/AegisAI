@@ -162,7 +162,7 @@ export default function GuardExplanation({ text, explanation }: Props) {
       <div>
         <p className="meta mb-1.5">Highlighted prompt</p>
         <div
-          className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-[13px] leading-7 text-ink"
+          className="whitespace-pre-wrap break-words rounded-lg border border-line bg-surface px-3.5 py-3 font-mono text-[0.8125rem] leading-7 text-ink"
           role="region"
           aria-label="Highlighted prompt tokens"
         >
@@ -222,7 +222,7 @@ export default function GuardExplanation({ text, explanation }: Props) {
         </div>
       )}
 
-      <details className="text-[13px] text-muted">
+      <details className="text-[0.8125rem] text-muted">
         <summary className="cursor-pointer hover:text-ink">
           What do these numbers mean?
         </summary>

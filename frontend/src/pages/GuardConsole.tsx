@@ -75,7 +75,7 @@ function asSentence(text: string): string {
 }
 
 const PROMPT_BLOCK =
-  'whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3.5 py-3 font-mono text-[13px] leading-6 text-ink'
+  'whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3.5 py-3 font-mono text-[0.8125rem] leading-6 text-ink'
 
 /* ------------------------------------------------------- Recent scans */
 
@@ -160,7 +160,7 @@ function RecentScans() {
   const now = new Date()
 
   return (
-    <section aria-labelledby="guard-history-title" className="mt-10">
+    <section aria-labelledby="guard-history-title" className="mt-2 2xl:mt-0">
       <h2 id="guard-history-title" className="section-title">
         Recent scans
       </h2>
@@ -208,7 +208,7 @@ function WeeklyFigures() {
         <p role="status" className="sr-only">
           Loading figures for the last 7 days
         </p>
-        <div aria-hidden="true" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+        <div aria-hidden="true" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 2xl:grid-cols-2 2xl:[&>*:first-child]:col-span-2">
           {[0, 1, 2].map((i) => (
             <div key={i} className="rounded-lg border border-line bg-surface px-4 py-3">
               <div className="skeleton h-3 w-24" />
@@ -243,7 +243,7 @@ function WeeklyFigures() {
   const sanitized = data.by_decision.sanitize?.count ?? 0
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 2xl:grid-cols-2 2xl:[&>*:first-child]:col-span-2">
       <Metric label="Scanned in the last 7 days" value={total.toLocaleString()} />
       <Metric
         label="Blocked"
@@ -363,167 +363,174 @@ export default function GuardConsole() {
         subtitle="Checks prompts for injection attempts, then passes, sanitizes or blocks each one."
       />
 
-      <div className="max-w-3xl">
-        <section aria-label="Last 7 days" className="mb-8">
+      {/* One column: figures, form, recent scans. From 2xl the form and its
+          result get the left column, and the figures and recent scans sit
+          on the right. */}
+      <div className="grid gap-y-8 [grid-template-areas:'figures'_'main'_'recent'] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 2xl:grid-rows-[auto_1fr] 2xl:gap-x-12 2xl:[grid-template-areas:'main_figures'_'main_recent']">
+        <section aria-label="Last 7 days" className="min-w-0 max-w-3xl [grid-area:figures]">
           <WeeklyFigures />
         </section>
 
-        <form onSubmit={handleScan}>
-          <label htmlFor="guard-prompt" className="label">
-            Test a prompt
-          </label>
-          <textarea
-            id="guard-prompt"
-            value={prompt}
-            onChange={(event) => {
-              setPrompt(event.target.value)
-              if (promptError) setPromptError(null)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-            placeholder="Paste the prompt you want to check"
-            rows={6}
-            disabled={isLoading}
-            aria-invalid={promptError ? true : undefined}
-            aria-describedby={promptError ? 'guard-prompt-error' : undefined}
-            className={clsx('field resize-y leading-6', promptError && 'field-invalid')}
-          />
-          {promptError && (
-            <p id="guard-prompt-error" role="alert" className="field-error">
-              {promptError}
-            </p>
+        <div className="min-w-0 max-w-3xl [grid-area:main] 2xl:max-w-none">
+          <form onSubmit={handleScan}>
+            <label htmlFor="guard-prompt" className="label">
+              Test a prompt
+            </label>
+            <textarea
+              id="guard-prompt"
+              value={prompt}
+              onChange={(event) => {
+                setPrompt(event.target.value)
+                if (promptError) setPromptError(null)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                  event.currentTarget.form?.requestSubmit()
+                }
+              }}
+              placeholder="Paste the prompt you want to check"
+              rows={6}
+              disabled={isLoading}
+              aria-invalid={promptError ? true : undefined}
+              aria-describedby={promptError ? 'guard-prompt-error' : undefined}
+              className={clsx('field resize-y leading-6', promptError && 'field-invalid')}
+            />
+            {promptError && (
+              <p id="guard-prompt-error" role="alert" className="field-error">
+                {promptError}
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button type="submit" disabled={isLoading} className="btn-primary">
+                Check prompt
+              </button>
+              {isLoading && <Spinner label="Checking prompt" />}
+              <p aria-live="polite" className="min-w-0 flex-1 text-sm">
+                {verdict && result && (
+                  <span className={verdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[verdict.tone]}>
+                    <span className="font-semibold">{verdict.label}.</span> {asSentence(result.reasoning)}
+                  </span>
+                )}
+              </p>
+            </div>
+          </form>
+
+          {!isLoading && error && (
+            <div className="mt-5">
+              <ErrorState title="Couldn't check this prompt" message={error} />
+            </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button type="submit" disabled={isLoading} className="btn-primary">
-              Check prompt
-            </button>
-            {isLoading && <Spinner label="Checking prompt" />}
-            <p aria-live="polite" className="min-w-0 flex-1 text-sm">
-              {verdict && result && (
-                <span className={verdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[verdict.tone]}>
-                  <span className="font-semibold">{verdict.label}.</span> {asSentence(result.reasoning)}
-                </span>
-              )}
-            </p>
-          </div>
-        </form>
-
-        {!isLoading && error && (
-          <div className="mt-5">
-            <ErrorState title="Couldn't check this prompt" message={error} />
-          </div>
-        )}
-
-        {!isLoading && result && metrics && (
-          <section aria-labelledby="guard-result-title" className="mt-8 border-t border-line pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="guard-result-title" className="section-title">
-                Result
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExplain}
-                  disabled={isExplaining}
-                  className="btn-secondary btn-sm"
-                  title="Generate token-level attribution for this scan"
-                  aria-label="Explain this verdict"
-                >
-                  {isExplaining && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                  {isExplaining ? 'Explaining…' : 'Explain'}
-                </button>
-                <CopyButton
-                  text={responsePayload}
-                  label="Copy response"
-                  successMessage="Response JSON copied"
-                />
-                <CopyButton
-                  text={rawMetrics}
-                  label="Copy metrics"
-                  successMessage="Metrics JSON copied"
-                />
+          {!isLoading && result && metrics && (
+            <section aria-labelledby="guard-result-title" className="mt-8 border-t border-line pt-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="guard-result-title" className="section-title">
+                  Result
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleExplain}
+                    disabled={isExplaining}
+                    className="btn-secondary btn-sm"
+                    title="Generate token-level attribution for this scan"
+                    aria-label="Explain this verdict"
+                  >
+                    {isExplaining && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                    {isExplaining ? 'Explaining…' : 'Explain'}
+                  </button>
+                  <CopyButton
+                    text={responsePayload}
+                    label="Copy response"
+                    successMessage="Response JSON copied"
+                  />
+                  <CopyButton
+                    text={rawMetrics}
+                    label="Copy metrics"
+                    successMessage="Metrics JSON copied"
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
-              <Metric label="Confidence" value={`${(metrics.confidence * 100).toFixed(1)}%`} />
-              <Metric label="Matched patterns" value={metrics.matchedPatternCount} />
-              <Metric label="Checked" value={formatRelativeTime(new Date(scannedAt))} />
-            </div>
+              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+                <Metric label="Confidence" value={`${(metrics.confidence * 100).toFixed(1)}%`} />
+                <Metric label="Matched patterns" value={metrics.matchedPatternCount} />
+                <Metric label="Checked" value={formatRelativeTime(new Date(scannedAt))} />
+              </div>
 
-            {(explanation || explanationError) && (
+              {(explanation || explanationError) && (
+                <div className="mt-6">
+                  {explanationError ? (
+                    <ErrorState title="Couldn't generate an explanation" message={explanationError} />
+                  ) : (
+                    explanation && (
+                      <GuardExplanation
+                        text={submittedPrompt}
+                        explanation={explanation}
+                      />
+                    )
+                  )}
+                </div>
+              )}
+
               <div className="mt-6">
-                {explanationError ? (
-                  <ErrorState title="Couldn't generate an explanation" message={explanationError} />
+                <h3 className="font-medium text-ink">Matched patterns</h3>
+                {metrics.matchedPatterns.length > 0 ? (
+                  <ul className="mt-2">
+                    {metrics.matchedPatterns.map((pattern, index) => (
+                      <li key={`${pattern}-${index}`} className="rule-row py-2.5">
+                        <span className="min-w-0 break-words font-mono text-[0.8125rem]">{pattern}</span>
+                      </li>
+                    ))}
+                  </ul>
                 ) : (
-                  explanation && (
-                    <GuardExplanation
-                      text={submittedPrompt}
-                      explanation={explanation}
-                    />
-                  )
+                  <p className="meta mt-1">No regex patterns matched.</p>
                 )}
               </div>
-            )}
 
-            <div className="mt-6">
-              <h3 className="font-medium text-ink">Matched patterns</h3>
-              {metrics.matchedPatterns.length > 0 ? (
-                <ul className="mt-2">
-                  {metrics.matchedPatterns.map((pattern, index) => (
-                    <li key={`${pattern}-${index}`} className="rule-row py-2.5">
-                      <span className="min-w-0 break-words font-mono text-[13px]">{pattern}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="meta mt-1">No regex patterns matched.</p>
+              {result.sanitized_prompt && (
+                <div className="mt-6">
+                  <h3 className="mb-2 font-medium text-ink">Sanitized prompt</h3>
+                  <pre className={PROMPT_BLOCK}>{result.sanitized_prompt}</pre>
+                </div>
               )}
-            </div>
 
-            {result.sanitized_prompt && (
               <div className="mt-6">
-                <h3 className="mb-2 font-medium text-ink">Sanitized prompt</h3>
-                <pre className={PROMPT_BLOCK}>{result.sanitized_prompt}</pre>
+                <h3 className="mb-2 font-medium text-ink">Submitted prompt</h3>
+                <pre className={clsx(PROMPT_BLOCK, 'max-h-56 overflow-auto')}>{submittedPrompt}</pre>
               </div>
-            )}
 
-            <div className="mt-6">
-              <h3 className="mb-2 font-medium text-ink">Submitted prompt</h3>
-              <pre className={clsx(PROMPT_BLOCK, 'max-h-56 overflow-auto')}>{submittedPrompt}</pre>
-            </div>
-
-            <details className="group mt-6 rounded-lg border border-line bg-surface-2">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-                <ChevronRight
-                  className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-                Raw JSON
-              </summary>
-              <div className="space-y-4 border-t border-line px-4 py-4">
-                <div>
-                  <p className="meta mb-1.5">Response payload</p>
-                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
-                    {responsePayload}
-                  </pre>
+              <details className="group mt-6 rounded-lg border border-line bg-surface-2">
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-90"
+                    aria-hidden="true"
+                  />
+                  Raw JSON
+                </summary>
+                <div className="space-y-4 border-t border-line px-4 py-4">
+                  <div>
+                    <p className="meta mb-1.5">Response payload</p>
+                    <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                      {responsePayload}
+                    </pre>
+                  </div>
+                  <div>
+                    <p className="meta mb-1.5">Metrics</p>
+                    <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                      {rawMetrics}
+                    </pre>
+                  </div>
                 </div>
-                <div>
-                  <p className="meta mb-1.5">Metrics</p>
-                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
-                    {rawMetrics}
-                  </pre>
-                </div>
-              </div>
-            </details>
-          </section>
-        )}
+              </details>
+            </section>
+          )}
+        </div>
 
-        <RecentScans />
+        <div className="min-w-0 max-w-3xl [grid-area:recent]">
+          <RecentScans />
+        </div>
       </div>
     </div>
   )

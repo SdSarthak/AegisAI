@@ -27,16 +27,16 @@ export default function AuthShell({ children, footer }: { children: ReactNode; f
       <div className="flex flex-1 flex-col px-6 py-6 sm:px-10">
         <div className="flex items-center justify-between">
           <Link to="/" className="text-ink">
-            <Logo markClassName="h-7 w-7 text-[15px] text-brand" />
+            <Logo markClassName="h-7 w-7 text-[0.9375rem] text-brand" />
           </Link>
           <ThemeToggle />
         </div>
-        <main className="mx-auto flex w-full max-w-[380px] flex-1 flex-col justify-center py-12">{children}</main>
+        <main className="mx-auto flex w-full max-w-[23.75rem] flex-1 flex-col justify-center py-12">{children}</main>
         <p className="meta">{footer ?? 'Open source under AGPL-3.0. Run it yourself or use the hosted version.'}</p>
       </div>
 
       <aside className="flex flex-col justify-center gap-9 bg-sidebar px-6 py-12 text-sidebar-ink sm:px-12 lg:w-[46%] lg:px-14">
-        <p className="display max-w-[30ch] text-[26px] leading-snug !text-sidebar-ink sm:text-[28px]">
+        <p className="display max-w-[30ch] text-[1.625rem] leading-snug !text-sidebar-ink sm:text-[1.75rem]">
           Know which of your AI systems are high-risk under the EU AI Act, and what each one still needs.
         </p>
         <ul className="max-w-[34rem] border-t border-sidebar-ink/20">
@@ -45,14 +45,14 @@ export default function AuthShell({ children, footer }: { children: ReactNode; f
               <span className="w-28 flex-none">
                 <span className={`badge ${ON_NAVY[level]}`}>{RISK[level].label}</span>
               </span>
-              <span className="min-w-0 flex-1 text-[14px] text-sidebar-ink/90">{TIER_LINES[level].meaning}</span>
+              <span className="min-w-0 flex-1 text-[0.875rem] text-sidebar-ink/90">{TIER_LINES[level].meaning}</span>
               {TIER_LINES[level].ref && (
                 <span className="font-mono text-xs text-sidebar-muted">{TIER_LINES[level].ref}</span>
               )}
             </li>
           ))}
         </ul>
-        <p className="max-w-[34rem] text-[14px] text-sidebar-muted">
+        <p className="max-w-[34rem] text-[0.875rem] text-sidebar-muted">
           Assess each system in plain questions, keep the evidence in one place, and check prompts for injection
           before they reach your models. High-risk duties apply from December 2027.
         </p>
