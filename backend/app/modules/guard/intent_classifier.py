@@ -8,15 +8,10 @@ from typing import List, Tuple, Dict, Optional
 from dataclasses import dataclass
 import numpy as np
 
-import torch
-from torch.utils.data import DataLoader, Dataset
-from transformers import (
-    AutoTokenizer,
-    AutoModelForSequenceClassification,
-    get_linear_schedule_with_warmup,
-)
-from torch.optim import AdamW
-from sklearn.metrics import classification_report, confusion_matrix, f1_score
+# PyTorch, transformers and scikit-learn are imported only where a model is
+# loaded or trained. The rule-based fallback, which runs whenever no
+# fine-tuned model is installed, then needs none of them; importing torch
+# alone costs a few hundred MB, too much for a 512 MB free-tier server.
 
 from . import guard_config as config
 from .regex_rules import RegexFilter
@@ -33,8 +28,8 @@ class ClassificationResult:
     class_scores: Dict[str, float]  # Scores for each class
 
 
-class PromptDataset(Dataset):
-    """PyTorch Dataset for prompt classification."""
+class PromptDataset:
+    """Map-style dataset for prompt classification (works with torch's DataLoader)."""
 
     def __init__(
         self, texts: List[str], labels: List[int], tokenizer, max_length: int = 128
@@ -48,6 +43,8 @@ class PromptDataset(Dataset):
         return len(self.texts)
 
     def __getitem__(self, idx):
+        import torch
+
         text = self.texts[idx]
         label = self.labels[idx]
 
@@ -100,11 +97,9 @@ class IntentClassifier:
             model_path: Path to trained model directory. If None, auto-detects using config.
             device: Device to use ('cpu' or 'cuda'). Auto-detects GPU if None.
         """
-        # Auto-detect device
-        if device is None:
-            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        else:
-            self.device = torch.device(device)
+        # Resolved to a torch.device only when a model is loaded.
+        self._device_override = device
+        self.device = device or "cpu"
 
         # Use intent classes from config
         self.intent_to_id = config.INTENT_TO_ID
@@ -155,8 +150,17 @@ class IntentClassifier:
             self._load_heuristic_fallback()
 
         if self.model is not None:
+            self.device = self._torch_device()
             self.model.to(self.device)
             self.model.eval()
+
+    def _torch_device(self):
+        """Return the torch.device to run the model on (GPU when available)."""
+        import torch
+
+        if self._device_override is None:
+            return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        return torch.device(self._device_override)
 
     @staticmethod
     def _has_trained_weights(model_path: str) -> bool:
@@ -247,6 +251,8 @@ class IntentClassifier:
         if self.uses_heuristic_fallback:
             return self._classify_with_heuristics(prompt)
 
+        import torch
+
         inputs = self.tokenizer(
             prompt,
             max_length=128,
@@ -319,13 +325,21 @@ class IntentClassifier:
         Returns:
             Dictionary with training metrics
         """
-        if AdamW is None or get_linear_schedule_with_warmup is None:
+        try:
+            import torch
+            from sklearn.metrics import f1_score
+            from torch.optim import AdamW
+            from torch.utils.data import DataLoader
+            from transformers import get_linear_schedule_with_warmup
+        except ImportError as exc:
             raise RuntimeError(
-                "Training requires transformers. Install project training dependencies."
-            )
+                "Training requires torch, transformers and scikit-learn. "
+                "Install project training dependencies."
+            ) from exc
 
         if self.uses_heuristic_fallback:
             self._load_pretrained()
+            self.device = self._torch_device()
             self.model.to(self.device)
 
         # Convert labels to ids

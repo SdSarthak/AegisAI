@@ -13,23 +13,21 @@ from app.core.config import settings
 
 
 class LocalEmbeddings(Embeddings):
-    """Sentence-transformers model run on the CPU, inside the backend process.
+    """Hugging Face embedding model run on the CPU, inside the backend process.
 
-    Needs no API key or separate server, so it suits free hosting where
-    Ollama is not available and the LLM provider (e.g. Groq) has no
-    embeddings endpoint.
+    Uses fastembed (ONNX Runtime) rather than PyTorch, so it fits a 512 MB
+    free-tier server. Needs no API key or separate server, which suits free
+    hosting where Ollama is not available and the LLM provider (e.g. Groq)
+    has no embeddings endpoint.
     """
 
     def __init__(self, model_name: str):
-        from sentence_transformers import SentenceTransformer
+        from fastembed import TextEmbedding
 
-        self._model = SentenceTransformer(model_name, device="cpu")
+        self._model = TextEmbedding(model_name=model_name)
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        vectors = self._model.encode(
-            list(texts), normalize_embeddings=True, convert_to_numpy=True
-        )
-        return vectors.tolist()
+        return [vector.tolist() for vector in self._model.embed(list(texts))]
 
     def embed_query(self, text: str) -> List[float]:
         return self.embed_documents([text])[0]

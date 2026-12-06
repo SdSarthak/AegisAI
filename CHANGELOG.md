@@ -6,9 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
-- Free hosted deployment ([docs/deployment.md](docs/deployment.md)): `.github/workflows/deploy-backend.yml` deploys `main`, `staging` and `prod` to their own Hugging Face Space (dev, staging, production), with Neon Postgres and Groq.
-- `EMBEDDING_PROVIDER=huggingface` runs a sentence-transformers model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend. RAG then works without Ollama or a paid embeddings API.
+- Free hosted deployment ([docs/deployment.md](docs/deployment.md)). `render.yaml` deploys the `prod` branch to Render's free plan, with Neon Postgres and Groq, and Vercel serves the frontend. `staging` and `prod` are release branches that maintainers update from `main`.
+- `EMBEDDING_PROVIDER=huggingface` runs a Hugging Face embedding model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend, through fastembed (ONNX Runtime, no PyTorch). RAG then works without Ollama or a paid embeddings API.
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
+
+### Changed
+- The Guard intent classifier imports PyTorch, transformers and scikit-learn only when it loads or trains a fine-tuned model. The rule-based fallback, used when no model is installed, no longer loads them, which saves a few hundred MB of memory.
 
 ### Removed
 - Unused files: `backend/test_dummy.py`, three badge SVGs left from a local run, the first browser extension (`backend/extension/`, replaced by `backend/aegis-extension/`), `backend/download_model.py`, `infra/Dockerfile.rag`, `mcp/VERIFICATION.md`, `mcp/test_implementation.py`, the unrouted `Onboarding` page and the unused NIST RMF profile template.

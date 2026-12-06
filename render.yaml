@@ -1,0 +1,34 @@
+# Render Blueprint for the hosted backend (free plan). Setup: docs/deployment.md
+#
+# Render deploys the `prod` branch on every push that touches the backend.
+# DATABASE_URL and LLM_API_KEY are asked for when the Blueprint is created.
+services:
+  - type: web
+    name: aegisai-api
+    runtime: docker
+    plan: free
+    region: virginia            # next to the Neon database in AWS us-east-1
+    branch: prod
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - backend/**
+        - deploy/render/**
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: FRONTEND_URL
+        value: https://aegis-ai-sigma-seven.vercel.app
+      - key: CORS_ORIGINS
+        value: '["https://aegis-ai-sigma-seven.vercel.app"]'
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
