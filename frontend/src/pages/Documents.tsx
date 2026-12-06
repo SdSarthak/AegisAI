@@ -188,16 +188,16 @@ function EditorActions({
           className="btn-secondary btn-sm"
         >
           <RefreshCw className="h-4 w-4" aria-hidden="true" />
-          Redraft
+          <span className="sr-only sm:not-sr-only">Redraft</span>
         </button>
       )}
       <button type="button" onClick={downloadPdf} disabled={busy !== null} className="btn-secondary btn-sm">
         <FileDown className="h-4 w-4" aria-hidden="true" />
-        {busy === 'pdf' ? 'Making PDF…' : 'PDF'}
+        <span className="sr-only sm:not-sr-only">{busy === 'pdf' ? 'Making PDF…' : 'PDF'}</span>
       </button>
       <button type="button" onClick={share} disabled={busy !== null} className="btn-secondary btn-sm">
         <Share2 className="h-4 w-4" aria-hidden="true" />
-        Share
+        <span className="sr-only sm:not-sr-only">Share</span>
       </button>
     </>
   )

@@ -176,9 +176,10 @@ export default function DocumentEditor({
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
+      <div className="relative flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-4 py-3 sm:px-5">
         {title && (
-          <div className="min-w-0 flex-1 basis-48">
+          // Room on the right for the close button, which sits in the corner on phones
+          <div className="min-w-0 flex-1 basis-48 pr-10 sm:pr-0">
             <h2 className="display truncate text-[1.0625rem] leading-snug">{title}</h2>
             {subtitle && <p className="meta truncate">{subtitle}</p>}
           </div>
@@ -201,7 +202,7 @@ export default function DocumentEditor({
             Preview
           </button>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {saveError ? (
             <span role="alert" className="text-[0.8125rem] text-danger">
               {saveError}
@@ -227,7 +228,7 @@ export default function DocumentEditor({
               onClick={onClose}
               aria-label="Close editor"
               title="Close"
-              className="btn-icon"
+              className="btn-icon absolute right-2 top-2.5 sm:static"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
