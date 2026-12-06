@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import clsx from 'clsx'
 import { notify } from '../utils/toast'
 import { copyTextToClipboard } from '../utils/clipboard'
 
@@ -13,12 +14,16 @@ interface CopyButtonProps {
   disabled?: boolean
 }
 
+/**
+ * Copies text and shows a check for a moment. Icon-only buttons use .btn-icon,
+ * labelled ones use .btn-secondary .btn-sm.
+ */
 export default function CopyButton({
   text,
   label = 'Copy',
-  copiedLabel = 'Copied!',
-  successMessage = 'Copied!',
-  className = '',
+  copiedLabel = 'Copied',
+  successMessage = 'Copied',
+  className,
   iconOnly = false,
   disabled = false,
 }: CopyButtonProps) {
@@ -61,24 +66,20 @@ export default function CopyButton({
     }
   }
 
-  const baseClass = iconOnly
-    ? 'inline-flex items-center justify-center p-2 rounded-lg border border-gray-200 text-gray-500 hover:text-primary-600 hover:border-primary-200 hover:bg-primary-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-    : 'inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-semibold text-gray-600 hover:text-primary-700 hover:border-primary-200 hover:bg-primary-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed'
-
-  const buttonTitle = copied ? copiedLabel : label
+  const buttonLabel = copied ? copiedLabel : label
+  const Icon = copied ? Check : Copy
 
   return (
     <button
       type="button"
       onClick={handleCopy}
-      className={`${baseClass} ${className}`.trim()}
-      title={buttonTitle}
-      aria-label={buttonTitle}
+      className={clsx(iconOnly ? 'btn-icon' : 'btn-secondary btn-sm', className)}
+      title={iconOnly ? buttonLabel : undefined}
+      aria-label={iconOnly ? buttonLabel : undefined}
       disabled={disabled}
     >
-      {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-      {!iconOnly && <span>{copied ? copiedLabel : label}</span>}
+      <Icon className={clsx('h-4 w-4 flex-none', copied && 'text-ok')} aria-hidden="true" />
+      {!iconOnly && <span>{buttonLabel}</span>}
     </button>
   )
 }
-

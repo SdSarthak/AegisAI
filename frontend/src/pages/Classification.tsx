@@ -1,26 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { ChevronDown } from 'lucide-react'
 import { aiSystemsApi, classificationApi } from '../services/api'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
-import {
-  AlertTriangle,
-  BarChart2,
-  CheckCircle,
-  ClipboardList,
-  Info,
-  type LucideIcon,
-  Lock,
-  ShieldCheck,
-  XCircle,
-} from 'lucide-react'
-import ComplianceChecklist, {
-  ChecklistItem,
-} from '../components/ComplianceChecklist'
+import { RISK, riskMeta, type RiskLevel } from '../utils/risk'
+import ComplianceChecklist, { type ChecklistItem } from '../components/ComplianceChecklist'
 import CopyButton from '../components/CopyButton'
-
-type Tab = 'questionnaire' | 'results' | 'requirements'
-type RiskLevel = 'minimal' | 'limited' | 'high' | 'unacceptable'
+import { ErrorState, PageHeader, ProgressBar, Stamp, type Crumb } from '../components/ui'
 
 interface ClassificationResult {
   risk_level: string
@@ -31,134 +18,315 @@ interface ClassificationResult {
   next_steps: string[]
 }
 
-interface RequirementContent {
-  title: string
-  description: string
-  obligations: string[]
-}
-
 function buildClassificationReport(result: ClassificationResult): string {
   return [
-    `Risk Level: ${result.risk_level}`,
+    `Risk level: ${result.risk_level}`,
     `Confidence: ${Math.round(result.confidence * 100)}%`,
     '',
     'Reasoning',
     result.reasoning || result.reasons.join('\n'),
     '',
-    'Legal Requirements',
+    'Legal requirements',
     ...result.requirements.map((req, index) => `${index + 1}. ${req}`),
     '',
-    'Action Plan',
+    'Action plan',
     ...result.next_steps.map((step, index) => `${index + 1}. ${step}`),
   ].join('\n')
 }
 
-const CHECKLIST_ITEMS: Record<string, ChecklistItem[]> = {
-  high: [
-    {
-      id: 'tech-doc',
-      label: 'Create Technical Documentation',
-      article: 'Article 11',
-      required: true,
-    },
-    {
-      id: 'risk-assessment',
-      label: 'Conduct Risk Assessment',
-      article: 'Article 9',
-      required: true,
-    },
-    {
-      id: 'human-oversight',
-      label: 'Establish Human Oversight',
-      article: 'Article 14',
-      required: true,
-    },
-    {
-      id: 'conformity',
-      label: 'EU Declaration of Conformity',
-      article: 'Article 47',
-      required: true,
-    },
-    {
-      id: 'logging',
-      label: 'Implement automatic logging',
-      article: 'Article 12',
-      required: true,
-    },
-  ],
-  limited: [
-    {
-      id: 'transparency',
-      label: 'Disclose AI interaction to users',
-      article: 'Article 52',
-      required: true,
-    },
-  ],
-  minimal: [
-    {
-      id: 'best-practice',
-      label: 'Follow voluntary AI best practices',
-      required: false,
-    },
-  ],
-  unacceptable: [],
+/**
+ * The questionnaire payload sent to the classify endpoint. Nothing starts
+ * chosen: every field is set by a step that needs an explicit answer, and all
+ * of them are always sent, so the backend's own defaults never apply.
+ */
+const INITIAL_ANSWERS = {
+  // Article 5, prohibited practices. `biometric_categorisation` (with an s)
+  // is the ban; `biometric_categorization` below is the transparency duty.
+  social_scoring: false,
+  realtime_biometric_public: false,
+  biometric_categorisation: false,
+  subliminal_manipulation: false,
+  exploits_vulnerable_groups: false,
+  use_case_category: '',
+  is_safety_component: false,
+  affects_fundamental_rights: false,
+  uses_biometric_data: false,
+  makes_automated_decisions: false,
+  hr_recruitment_screening: false,
+  hr_promotion_termination: false,
+  credit_worthiness: false,
+  insurance_risk_assessment: false,
+  law_enforcement: false,
+  border_control: false,
+  justice_system: false,
+  education_vocational_training: false,
+  interacts_with_humans: false,
+  generates_synthetic_content: false,
+  emotion_recognition: false,
+  biometric_categorization: false,
 }
 
-const requirementContent: Record<string, RequirementContent> = {
+type Answers = typeof INITIAL_ANSWERS
+type YesNoField = { [K in keyof Answers]: Answers[K] extends boolean ? K : never }[keyof Answers]
+
+/** One answer from a list, stored in a text field. */
+interface PickOneStep {
+  kind: 'one'
+  id: string
+  field: 'use_case_category'
+  question: string
+  help: string
+  options: { value: string; label: string }[]
+}
+
+/** Any number of yes/no fields, plus "None of these" so that no is an explicit answer. */
+interface PickManyStep {
+  kind: 'many'
+  id: string
+  question: string
+  help: string
+  options: { field: YesNoField; label: string; help: string; note?: string }[]
+}
+
+type Step = PickOneStep | PickManyStep
+
+const STEPS: Step[] = [
+  {
+    kind: 'many',
+    id: 'prohibited',
+    question: 'Does the system do any of these?',
+    help: 'Tick all that apply. These practices are banned under Article 5.',
+    options: [
+      {
+        field: 'social_scoring',
+        label: 'Scores people on their social behaviour or personal traits',
+        help: 'Article 5(1)(c)',
+      },
+      {
+        field: 'realtime_biometric_public',
+        label: 'Identifies people from their face or body in real time in public places',
+        help: 'Article 5(1)(h)',
+      },
+      {
+        field: 'biometric_categorisation',
+        label: 'Uses biometric data to infer race, political views, religion or sexual orientation',
+        help: 'Article 5(1)(g)',
+      },
+      {
+        field: 'subliminal_manipulation',
+        label: 'Manipulates people below their awareness in ways that can harm them',
+        help: 'Article 5(1)(a)',
+      },
+      {
+        field: 'exploits_vulnerable_groups',
+        label: 'Exploits people’s age, disability or social or economic situation',
+        help: 'Article 5(1)(b)',
+      },
+    ],
+  },
+  {
+    kind: 'one',
+    id: 'purpose',
+    field: 'use_case_category',
+    question: 'What is the system mainly used for?',
+    help: 'Pick the closest match.',
+    options: [
+      { value: 'hr_recruitment', label: 'Hiring and HR' },
+      { value: 'credit_scoring', label: 'Credit scoring' },
+      { value: 'healthcare', label: 'Healthcare' },
+      { value: 'education', label: 'Education' },
+      { value: 'customer_service', label: 'Customer service' },
+      { value: 'other', label: 'Something else' },
+    ],
+  },
+  {
+    kind: 'many',
+    id: 'areas',
+    question: 'Is it used for any of these?',
+    help: 'Tick all that apply. The AI Act treats each of these as high risk (Article 6 and Annex III).',
+    options: [
+      {
+        field: 'hr_recruitment_screening',
+        label: 'Screening CVs or ranking candidates',
+        help: 'Filters CVs or ranks the people who apply for a job.',
+      },
+      {
+        field: 'hr_promotion_termination',
+        label: 'Promotion or dismissal decisions',
+        help: 'Influences decisions about someone’s employment.',
+      },
+      {
+        field: 'education_vocational_training',
+        label: 'Access to education or training',
+        help: 'Decides who gets into a school or training course, or where they are placed.',
+      },
+      {
+        field: 'credit_worthiness',
+        label: 'Credit checks',
+        help: 'Judges whether someone is creditworthy, or gives them a credit score.',
+      },
+      {
+        field: 'insurance_risk_assessment',
+        label: 'Insurance pricing or eligibility',
+        help: 'Rates someone’s risk to set their price or decide whether they can be insured.',
+      },
+      {
+        field: 'law_enforcement',
+        label: 'Law enforcement',
+        help: 'Used by the police or judicial authorities to make decisions.',
+      },
+      {
+        field: 'border_control',
+        label: 'Border control and migration',
+        help: 'Used in decisions on visas, asylum or border checks.',
+      },
+      {
+        field: 'justice_system',
+        label: 'Courts and legal aid',
+        help: 'Helps courts or legal processes reach decisions.',
+      },
+      {
+        field: 'is_safety_component',
+        label: 'Safety part of a regulated product',
+        help: 'Part of a product covered by EU safety law.',
+      },
+    ],
+  },
+  {
+    kind: 'many',
+    id: 'people',
+    question: 'How does it affect people?',
+    help: 'Tick all that apply.',
+    options: [
+      {
+        field: 'affects_fundamental_rights',
+        label: 'It affects people’s rights or opportunities',
+        help: 'Such as their job, their education or their access to essential services.',
+      },
+      {
+        field: 'makes_automated_decisions',
+        label: 'It decides without a person reviewing',
+        help: 'Its decisions take effect without meaningful human review.',
+      },
+      {
+        field: 'uses_biometric_data',
+        label: 'It uses biometric data',
+        help: 'Such as fingerprints, face scans or other biometrics.',
+      },
+    ],
+  },
+  {
+    kind: 'many',
+    id: 'transparency',
+    question: 'Does it do any of these?',
+    help: 'Tick all that apply. People must be told when they deal with these (Article 50).',
+    options: [
+      {
+        field: 'interacts_with_humans',
+        label: 'Talks directly with people',
+        help: 'Such as a chatbot or a virtual assistant.',
+      },
+      {
+        field: 'emotion_recognition',
+        label: 'Recognises emotions',
+        help: 'Detects or analyses how people feel.',
+        note: 'Reading the emotions of employees or students is banned under Article 5(1)(f), except for medical or safety reasons.',
+      },
+      {
+        field: 'generates_synthetic_content',
+        label: 'Generates images, audio, video or text',
+        help: 'Such as deepfakes or other synthetic media.',
+      },
+      {
+        field: 'biometric_categorization',
+        label: 'Sorts people into groups from biometric data',
+        help: 'Such as by age range.',
+      },
+    ],
+  },
+]
+
+interface Obligation {
+  text: string
+  article?: string
+}
+
+/** Everything the AI Act asks of each tier, shown under the result for reference. */
+const TIER_OBLIGATIONS: Record<RiskLevel, { summary: string; description: string; obligations: Obligation[] }> = {
   unacceptable: {
-    title: 'Unacceptable Risk',
+    summary: 'Obligations for prohibited systems',
     description: 'This AI system is prohibited under Article 5 of the EU AI Act.',
     obligations: [
-      'Cease deployment and operation of the AI system.',
-      'Preserve records relating to design, deployment, use, and classification.',
-      'Consult legal counsel before any further development or redeployment.',
+      { text: 'Cease deployment and operation of the AI system' },
+      { text: 'Preserve records relating to design, deployment, use and classification' },
+      { text: 'Consult legal counsel before any further development or redeployment' },
     ],
   },
   high: {
-    title: 'High Risk',
+    summary: 'Obligations for high-risk systems',
     description:
       'This AI system must meet the EU AI Act requirements for high-risk systems before being placed on the market or put into service.',
     obligations: [
-      'Implement a quality management system (Art. 17).',
-      'Prepare technical documentation (Art. 11 and Annex IV).',
-      'Complete the applicable conformity assessment (Art. 43).',
-      'Establish and maintain a risk management system (Art. 9).',
-      'Apply data governance and data management practices (Art. 10).',
-      'Provide transparency information and instructions for use (Art. 13).',
-      'Enable effective human oversight (Art. 14).',
-      'Ensure accuracy, robustness, and cybersecurity (Art. 15).',
-      'Register the system in the EU database where required (Art. 49).',
-      'Apply CE marking before placing the system on the market (Art. 48).',
-      'Operate post-market monitoring (Art. 72).',
-      'Report serious incidents as required (Art. 73).',
+      { text: 'Implement a quality management system', article: 'Article 17' },
+      { text: 'Prepare technical documentation', article: 'Article 11 and Annex IV' },
+      { text: 'Complete the applicable conformity assessment', article: 'Article 43' },
+      { text: 'Establish and maintain a risk management system', article: 'Article 9' },
+      { text: 'Apply data governance and data management practices', article: 'Article 10' },
+      { text: 'Provide transparency information and instructions for use', article: 'Article 13' },
+      { text: 'Enable effective human oversight', article: 'Article 14' },
+      { text: 'Ensure accuracy, robustness and cybersecurity', article: 'Article 15' },
+      { text: 'Register the system in the EU database where required', article: 'Article 49' },
+      { text: 'Apply CE marking before placing the system on the market', article: 'Article 48' },
+      { text: 'Operate post-market monitoring', article: 'Article 72' },
+      { text: 'Report serious incidents as required', article: 'Article 73' },
     ],
   },
   limited: {
-    title: 'Limited Risk',
-    description:
-      'This AI system is subject to transparency obligations under Article 50 of the EU AI Act.',
+    summary: 'Obligations for limited-risk systems',
+    description: 'This AI system is subject to transparency obligations under Article 50 of the EU AI Act.',
     obligations: [
-      'Disclose AI interaction to users (Art. 50(1)).',
-      'Label AI-generated or manipulated content (Art. 50(4)).',
-      'Inform persons exposed to emotion-recognition systems (Art. 50(3)).',
+      { text: 'Disclose AI interaction to users', article: 'Article 50(1)' },
+      { text: 'Label AI-generated or manipulated content', article: 'Article 50(4)' },
+      { text: 'Inform people exposed to emotion recognition systems', article: 'Article 50(3)' },
     ],
   },
   minimal: {
-    title: 'Minimal Risk',
-    description:
-      'This AI system has no mandatory EU AI Act obligations based on the current classification.',
+    summary: 'Obligations for minimal-risk systems',
+    description: 'This AI system has no mandatory EU AI Act obligations based on the current classification.',
     obligations: [
-      'No mandatory obligations apply.',
-      'Document the classification reasoning.',
-      'Re-evaluate the classification if the system scope or intended use changes.',
+      { text: 'No mandatory obligations apply' },
+      { text: 'Document the classification reasoning' },
+      { text: 'Re-evaluate the classification if the system scope or intended use changes' },
     ],
   },
+}
+
+/** A trailing "(Article 9)" becomes the item's article, so the plain words come first. */
+const ARTICLE_SUFFIX = /\s*\(((?:Article|Art\.)\s[^)]*)\)\.?\s*$/
+
+function toChecklistItems(lines: string[], required: boolean): ChecklistItem[] {
+  return lines.map((line, index) => {
+    const match = ARTICLE_SUFFIX.exec(line)
+    return {
+      id: `duty-${index}`,
+      label: match ? line.slice(0, match.index) : line,
+      article: match?.[1],
+      required,
+    }
+  })
 }
 
 export default function Classification() {
   const { systemId } = useParams()
-  const [activeTab, setActiveTab] = useState<Tab>('questionnaire')
+  const [step, setStep] = useState(0)
   const [result, setResult] = useState<ClassificationResult | null>(null)
+  const [formData, setFormData] = useState<Answers>(INITIAL_ANSWERS)
+  // Steps where the person chose "None of these". Interface only: never sent.
+  const [noneChosen, setNoneChosen] = useState<Record<string, boolean>>({})
+  const [showError, setShowError] = useState(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const fieldsetRef = useRef<HTMLFieldSetElement>(null)
+  const focusHeading = useRef(false)
 
   // Fetch the system so we can label the "Recently Viewed" entry with its
   // name and risk level (issue #1344). Only runs when opening an existing
@@ -178,25 +346,6 @@ export default function Classification() {
       })
     }
   }, [system])
-  const [formData, setFormData] = useState({
-    use_case_category: 'hr_recruitment',
-    is_safety_component: false,
-    affects_fundamental_rights: true,
-    uses_biometric_data: false,
-    makes_automated_decisions: true,
-    hr_recruitment_screening: true,
-    hr_promotion_termination: false,
-    credit_worthiness: false,
-    insurance_risk_assessment: false,
-    law_enforcement: false,
-    border_control: false,
-    justice_system: false,
-    education_vocational_training: false,
-    interacts_with_humans: true,
-    generates_synthetic_content: false,
-    emotion_recognition: false,
-    biometric_categorization: false,
-  })
 
   const classifyMutation = useMutation({
     mutationFn: () => {
@@ -206,611 +355,335 @@ export default function Classification() {
       return classificationApi.classify(formData)
     },
     onSuccess: (data) => {
+      focusHeading.current = true
       setResult(data)
-      setActiveTab('results')
     },
     onError: () => {
       setResult(null)
-      setActiveTab('questionnaire')
     },
   })
 
-  const getRiskIcon = (level: string) => {
-    switch (level) {
-      case 'unacceptable':
-        return <XCircle className="w-8 h-8 text-red-600" />
-      case 'high':
-        return <AlertTriangle className="w-8 h-8 text-orange-600" />
-      case 'limited':
-        return <Info className="w-8 h-8 text-yellow-600" />
-      default:
-        return <CheckCircle className="w-8 h-8 text-green-600" />
+  // After a step change or a result, move focus to the new heading so
+  // keyboard and screen reader users start at the top of what changed.
+  useEffect(() => {
+    if (!focusHeading.current) return
+    focusHeading.current = false
+    headingRef.current?.focus()
+  }, [step, result])
+
+  const current = STEPS[step]
+  const isLast = step === STEPS.length - 1
+
+  const goTo = (next: number) => {
+    focusHeading.current = true
+    setShowError(false)
+    setStep(next)
+  }
+
+  const isAnswered = (s: Step) =>
+    s.kind === 'one'
+      ? s.options.some((option) => option.value === formData[s.field])
+      : noneChosen[s.id] === true || s.options.some((option) => formData[option.field])
+
+  const handleContinue = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!isAnswered(current)) {
+      setShowError(true)
+      fieldsetRef.current?.querySelector('input')?.focus()
+      return
     }
-  }
-
-  const getRiskColor = (level: string) => {
-    switch (level) {
-      case 'unacceptable':
-        return 'bg-red-50 border-red-200 text-red-800'
-      case 'high':
-        return 'bg-orange-50 border-orange-200 text-orange-800'
-      case 'limited':
-        return 'bg-yellow-50 border-yellow-200 text-yellow-800'
-      default:
-        return 'bg-green-50 border-green-200 text-green-800'
+    if (!isLast) {
+      goTo(step + 1)
+      return
     }
-  }
-
-  const getRiskBadgeColor = (level: string) => {
-    switch (level) {
-      case 'unacceptable':
-        return 'bg-red-100 text-red-800 border-red-200'
-      case 'high':
-        return 'bg-orange-100 text-orange-800 border-orange-200'
-      case 'limited':
-        return 'bg-yellow-100 text-yellow-800 border-yellow-200'
-      default:
-        return 'bg-green-100 text-green-800 border-green-200'
+    // Every step needs an answer before anything is sent.
+    const unanswered = STEPS.findIndex((s) => !isAnswered(s))
+    if (unanswered !== -1) {
+      goTo(unanswered)
+      setShowError(true)
+      return
     }
+    classifyMutation.mutate()
   }
 
-  const getReasoning = (classificationResult: ClassificationResult) =>
-    classificationResult.reasoning || classificationResult.reasons.join('\n')
+  const pickOne = (s: PickOneStep, value: string) => {
+    setFormData((prev) => ({ ...prev, [s.field]: value }))
+    setShowError(false)
+  }
 
-  const getRequirementContent = (level: string) =>
-    requirementContent[level] || requirementContent.minimal
-
-  const getRiskLevel = (level: string): RiskLevel => {
-    if (
-      level === 'minimal' ||
-      level === 'limited' ||
-      level === 'high' ||
-      level === 'unacceptable'
-    ) {
-      return level
+  const toggleField = (s: PickManyStep, field: YesNoField, value: boolean) => {
+    setFormData((prev) => ({ ...prev, [field]: value }))
+    if (value) {
+      setNoneChosen((prev) => ({ ...prev, [s.id]: false }))
     }
-
-    return 'minimal'
+    setShowError(false)
   }
 
-  const renderTabButton = (
-    tab: Tab,
-    label: string,
-    Icon: LucideIcon,
-    locked: boolean
-  ) => {
-    const isActive = activeTab === tab
-
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          if (!locked) {
-            setActiveTab(tab)
-          }
-        }}
-        disabled={locked}
-        className={`flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${
-          isActive
-            ? 'border-primary-600 text-primary-700'
-            : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
-        } ${locked ? 'opacity-50 cursor-not-allowed hover:border-transparent hover:text-gray-500' : ''}`}
-      >
-        <Icon className="w-4 h-4" />
-        <span>{label}</span>
-        {locked && <Lock className="w-3.5 h-3.5" />}
-      </button>
-    )
+  const toggleNone = (s: PickManyStep, value: boolean) => {
+    if (value) {
+      setFormData((prev) => {
+        const next = { ...prev }
+        for (const option of s.options) {
+          next[option.field] = false
+        }
+        return next
+      })
+    }
+    setNoneChosen((prev) => ({ ...prev, [s.id]: value }))
+    setShowError(false)
   }
 
-  const resetClassification = () => {
+  // Answers are kept, as before, so the person can adjust and run it again.
+  const changeAnswers = () => {
+    focusHeading.current = true
     setResult(null)
-    setActiveTab('questionnaire')
+    setShowError(false)
+    setStep(0)
   }
 
-  const renderQuestionnaire = () => (
-    <div className="bg-white rounded-xl border border-gray-200 p-6">
-      <h2 className="text-lg font-semibold text-gray-900 mb-4">
-        Classification Questionnaire
-      </h2>
+  const crumbs: Crumb[] | undefined = systemId
+    ? [{ label: 'AI systems', to: '/ai-systems' }, { label: system?.name ?? `System ${systemId}` }]
+    : undefined
 
-      <form className="space-y-6">
-        {/* Use Case Category */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">
-            Primary Use Case
-          </label>
-          <select
-            value={formData.use_case_category}
-            onChange={(e) =>
-              setFormData({ ...formData, use_case_category: e.target.value })
-            }
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-          >
-            <option value="hr_recruitment">HR / Recruitment</option>
-            <option value="credit_scoring">Credit Scoring</option>
-            <option value="healthcare">Healthcare</option>
-            <option value="education">Education</option>
-            <option value="customer_service">Customer Service</option>
-            <option value="other">Other</option>
-          </select>
-        </div>
-
-        {/* High-Risk Indicators */}
-        <div>
-          <h3 className="text-sm font-medium text-gray-900 mb-3">
-            High-Risk Indicators (Annex III)
-          </h3>
-          <div className="space-y-3">
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.hr_recruitment_screening}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    hr_recruitment_screening: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>CV Screening / Candidate Ranking</strong>
-                <br />
-                AI filters CVs or ranks candidates for recruitment
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.hr_promotion_termination}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    hr_promotion_termination: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Promotion/Termination Decisions</strong>
-                <br />
-                AI influences employment status decisions
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.credit_worthiness}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    credit_worthiness: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Credit Worthiness Assessment</strong>
-                <br />
-                AI evaluates creditworthiness or credit scoring
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.insurance_risk_assessment}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    insurance_risk_assessment: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Insurance Risk Assessment</strong>
-                <br />
-                AI evaluates risk for insurance pricing or eligibility
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.law_enforcement}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    law_enforcement: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Law Enforcement Use</strong>
-                <br />
-                Used by police or judicial authorities for decisions
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.border_control}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    border_control: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Border Control / Migration</strong>
-                <br />
-                Used for visa, asylum, or border management decisions
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.justice_system}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    justice_system: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Justice System / Legal Aid</strong>
-                <br />
-                Assists courts or legal processes with decisions
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.is_safety_component}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    is_safety_component: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Safety-Critical Component</strong>
-                <br />
-                Part of a product regulated under EU safety legislation
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.uses_biometric_data}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    uses_biometric_data: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Uses Biometric Data</strong>
-                <br />
-                Processes fingerprints, face scans, or other biometrics
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.biometric_categorization}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    biometric_categorization: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Biometric Categorization</strong>
-                <br />
-                Categorizes people by race, gender, or political views from biometrics
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.affects_fundamental_rights}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    affects_fundamental_rights: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Affects Fundamental Rights</strong>
-                <br />
-                Impacts employment, education, or essential services
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.makes_automated_decisions}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    makes_automated_decisions: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Automated Decision Making</strong>
-                <br />
-                Makes decisions without meaningful human review
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.education_vocational_training}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    education_vocational_training: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Education & Vocational Training</strong>
-                <br />
-                AI determines access to or assigns persons to educational institutions
-              </span>
-            </label>
-          </div>
-        </div>
-
-        {/* Transparency Requirements */}
-        <div>
-          <h3 className="text-sm font-medium text-gray-900 mb-3">
-            Transparency Indicators (Article 52)
-          </h3>
-          <div className="space-y-3">
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.interacts_with_humans}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    interacts_with_humans: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Direct Human Interaction</strong>
-                <br />
-                System interacts directly with users (chatbot, assistant)
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.emotion_recognition}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    emotion_recognition: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Emotion Recognition</strong>
-                <br />
-                System detects or analyzes emotions
-              </span>
-            </label>
-
-            <label className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={formData.generates_synthetic_content}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    generates_synthetic_content: e.target.checked,
-                  })
-                }
-                className="mt-1"
-              />
-              <span className="text-sm text-gray-600">
-                <strong>Synthetic Content Generation</strong>
-                <br />
-                Generates deepfakes, AI images, or synthetic media
-              </span>
-            </label>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => classifyMutation.mutate()}
-          disabled={classifyMutation.isPending}
-          className="w-full py-3 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-50"
-        >
-          {classifyMutation.isPending ? 'Classifying...' : 'Classify Risk Level'}
-        </button>
-
-        {classifyMutation.isError && (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            {classifyMutation.error instanceof Error
-              ? classifyMutation.error.message
-              : 'Unable to classify this system right now.'}
-          </div>
-        )}
-      </form>
-    </div>
-  )
-
-  const renderResults = () => {
-    if (!result) {
-      return null
-    }
+  const renderStep = (s: Step) => {
+    const helpId = `${s.id}-help`
+    const errorId = `${s.id}-error`
 
     return (
-      <div className="space-y-6">
-        <div className={`rounded-xl border p-6 ${getRiskColor(result.risk_level)}`}>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-4">
-              {getRiskIcon(result.risk_level)}
-              <div>
-                <h2 className="text-xl font-bold text-gray-900 capitalize">
-                  {result.risk_level} Risk
-                </h2>
-                <p className="text-sm text-gray-600">
-                  Confidence: {Math.round(result.confidence * 100)}%
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span
-                className={`inline-flex w-fit items-center rounded-full border px-5 py-2 text-lg font-semibold capitalize ${getRiskBadgeColor(
-                  result.risk_level
-                )}`}
-              >
-                {result.risk_level}
-              </span>
-              <CopyButton
-                text={buildClassificationReport(result)}
-                label="Copy Report"
-                successMessage="Classification report copied!"
-                className="shrink-0"
-              />
-            </div>
-          </div>
+      <form noValidate onSubmit={handleContinue}>
+        <div className="mb-6 flex items-center gap-3">
+          <ProgressBar
+            value={step + 1}
+            max={STEPS.length}
+            label={`Step ${step + 1} of ${STEPS.length}`}
+            className="flex-1"
+          />
+          <span aria-hidden="true" className="meta whitespace-nowrap">
+            Step {step + 1} of {STEPS.length}
+          </span>
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h3 className="font-medium text-gray-900 mb-2">Reasoning</h3>
-          <p className="whitespace-pre-line text-sm text-gray-600">
-            {getReasoning(result)}
+        <fieldset
+          ref={fieldsetRef}
+          aria-describedby={showError ? `${helpId} ${errorId}` : helpId}
+          className="min-w-0"
+        >
+          <legend>
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-[17px] font-semibold leading-snug text-ink focus:outline-none"
+            >
+              {s.question}
+            </h2>
+          </legend>
+          <p id={helpId} className="meta mb-3 mt-0.5">
+            {s.help}
           </p>
-        </div>
 
-        <button
-          type="button"
-          onClick={resetClassification}
-          className="px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700"
-        >
-          Classify Again
-        </button>
-      </div>
-    )
-  }
-
-  const renderRequirements = () => {
-    if (!result) {
-      return null
-    }
-
-    const content = getRequirementContent(result.risk_level)
-    const riskLevel = getRiskLevel(result.risk_level)
-
-    return (
-      <div className="space-y-6">
-        <div className={`rounded-xl border p-6 ${getRiskColor(result.risk_level)}`}>
-          <div className="flex items-start gap-4">
-            <ShieldCheck className="w-8 h-8 flex-shrink-0" />
-            <div>
-              <h2 className="text-xl font-bold text-gray-900">{content.title}</h2>
-              <p className="mt-2 text-sm text-gray-600">{content.description}</p>
-            </div>
+          <div className="space-y-2">
+            {s.kind === 'one' ? (
+              s.options.map((option) => (
+                <label key={option.value} className="choice">
+                  <input
+                    type="radio"
+                    name={s.field}
+                    value={option.value}
+                    checked={formData[s.field] === option.value}
+                    onChange={() => pickOne(s, option.value)}
+                    className="h-4 w-4 flex-none accent-brand"
+                  />
+                  {option.label}
+                </label>
+              ))
+            ) : (
+              <>
+                {s.options.map((option) => {
+                  // The label names the checkbox; help and note describe it.
+                  const optionId = `${s.id}-${option.field}`
+                  return (
+                    <label key={option.field} className="choice items-start">
+                      <input
+                        type="checkbox"
+                        checked={formData[option.field]}
+                        onChange={(e) => toggleField(s, option.field, e.target.checked)}
+                        aria-labelledby={`${optionId}-label`}
+                        aria-describedby={
+                          option.note ? `${optionId}-help ${optionId}-note` : `${optionId}-help`
+                        }
+                        className="mt-1 h-4 w-4 flex-none accent-brand"
+                      />
+                      <span className="min-w-0">
+                        <span id={`${optionId}-label`} className="block">
+                          {option.label}
+                        </span>
+                        <span id={`${optionId}-help`} className="meta block">
+                          {option.help}
+                        </span>
+                        {option.note && (
+                          <span id={`${optionId}-note`} className="mt-1 block text-[13px] text-ink">
+                            {option.note}
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  )
+                })}
+                <label className="choice">
+                  <input
+                    type="checkbox"
+                    checked={noneChosen[s.id] === true}
+                    onChange={(e) => toggleNone(s, e.target.checked)}
+                    className="h-4 w-4 flex-none accent-brand"
+                  />
+                  None of these
+                </label>
+              </>
+            )}
           </div>
-        </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h3 className="font-medium text-gray-900 mb-4">EU AI Act Obligations</h3>
-          <ol className="space-y-3">
-            {content.obligations.map((obligation, i) => (
-              <li key={obligation} className="flex items-start gap-3 text-sm text-gray-600">
-                <span className="w-6 h-6 bg-primary-100 text-primary-700 rounded-full flex items-center justify-center text-xs font-medium flex-shrink-0">
-                  {i + 1}
-                </span>
-                <span>{obligation}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
+          {showError && (
+            <p id={errorId} role="alert" className="field-error">
+              {s.kind === 'one'
+                ? 'Choose an answer to continue.'
+                : 'Tick what applies, or “None of these”, to continue.'}
+            </p>
+          )}
+        </fieldset>
 
-        {riskLevel !== 'unacceptable' && (
-          <div className="bg-white rounded-xl border border-gray-200 p-6">
-            <div className="flex items-center justify-between mb-6">
-              <h3 className="text-lg font-bold text-gray-900">
-                Interactive Compliance Checklist
-              </h3>
-              <span className="text-xs font-medium text-gray-400 bg-gray-50 px-2 py-1 rounded">
-                {CHECKLIST_ITEMS[riskLevel]?.length || 0} ITEMS REQUIRED
-              </span>
-            </div>
-
-            <ComplianceChecklist
-              systemId={Number(systemId || 0)}
-              riskLevel={riskLevel}
-              items={CHECKLIST_ITEMS[riskLevel] || []}
+        {isLast && classifyMutation.isError && (
+          <div className="mt-5">
+            <ErrorState
+              title="We couldn’t get a result"
+              message={
+                classifyMutation.error instanceof Error
+                  ? classifyMutation.error.message
+                  : 'Unable to classify this system right now.'
+              }
             />
           </div>
         )}
-      </div>
+
+        <div className="mt-6 flex flex-wrap items-center gap-2">
+          {step > 0 && (
+            <button
+              type="button"
+              onClick={() => goTo(step - 1)}
+              disabled={classifyMutation.isPending}
+              className="btn-secondary"
+            >
+              Back
+            </button>
+          )}
+          <button type="submit" disabled={classifyMutation.isPending} className="btn-primary">
+            {!isLast ? 'Continue' : classifyMutation.isPending ? 'Checking…' : 'See result'}
+          </button>
+        </div>
+      </form>
+    )
+  }
+
+  const renderResult = (res: ClassificationResult) => {
+    const meta = riskMeta(res.risk_level) ?? RISK.minimal
+    const reference = TIER_OBLIGATIONS[meta.level]
+    // The API's own requirements when it sends any, otherwise the tier's usual duties.
+    // For a prohibited system the API sends a statement of the ban, which is not a task.
+    const useApi = res.requirements.length > 0 && meta.level !== 'unacceptable'
+    const items = toChecklistItems(
+      useApi ? res.requirements : meta.duties,
+      meta.level !== 'minimal',
+    )
+    const hasReasons = Boolean(res.reasoning) || res.reasons.length > 0
+
+    return (
+      <>
+        <section aria-labelledby="assessment-result" className="sheet p-5 sm:p-6">
+          <div className="flex flex-col-reverse items-start gap-3 sm:flex-row sm:justify-between sm:gap-6">
+            <div className="min-w-0 flex-1">
+              <p className="meta">{system?.name ? `Result for ${system.name}` : 'Your result'}</p>
+              <h2
+                id="assessment-result"
+                ref={headingRef}
+                tabIndex={-1}
+                className="display mt-1 text-[26px] leading-tight focus:outline-none"
+              >
+                {meta.label}
+              </h2>
+              <p className="mt-1.5 text-ink">{meta.when}</p>
+              <p className="meta">
+                {meta.basis} · {Math.round(res.confidence * 100)}% confidence
+              </p>
+            </div>
+            <Stamp text={meta.stamp} tone={meta.tone} className="mt-1 flex-none sm:mr-1 sm:mt-3" />
+          </div>
+
+          {hasReasons && (
+            <div className="mt-6">
+              <h3 className="section-title">Why this result</h3>
+              {res.reasoning ? (
+                <p className="mt-1.5 whitespace-pre-line">{res.reasoning}</p>
+              ) : (
+                <ul className="mt-1.5 list-disc space-y-1 pl-5 marker:text-muted">
+                  {res.reasons.map((reason, index) => (
+                    <li key={`${index}-${reason}`}>{reason}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="mt-6">
+            <h3 className="section-title mb-2">Your checklist</h3>
+            <ComplianceChecklist systemId={Number(systemId || 0)} riskLevel={meta.level} items={items} />
+          </div>
+
+          <p className="meta mt-5">A first read based on your answers, not legal advice.</p>
+        </section>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={changeAnswers} className="btn-secondary">
+            Change answers
+          </button>
+          <CopyButton
+            text={buildClassificationReport(res)}
+            label="Copy report"
+            copiedLabel="Copied"
+            successMessage="Report copied"
+          />
+        </div>
+
+        <details className="group mt-8 border-t border-line">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 [&::-webkit-details-marker]:hidden">
+            <span className="section-title">{reference.summary}</span>
+            <ChevronDown
+              className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-180"
+              aria-hidden="true"
+            />
+          </summary>
+          <p className="pb-3 text-muted">{reference.description}</p>
+          <ul>
+            {reference.obligations.map((obligation) => (
+              <li key={obligation.text} className="rule-row items-start">
+                <span className="min-w-0 flex-1">{obligation.text}</span>
+                {obligation.article && (
+                  <span className="meta flex-none whitespace-nowrap pt-0.5">{obligation.article}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </details>
+      </>
     )
   }
 
   return (
-    <div className="space-y-8">
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Risk Classification</h1>
-          <p className="text-gray-600">
-            Determine your AI system's risk level under EU AI Act
-          </p>
-        </div>
-
-        <div className="border-b border-gray-200">
-          <div className="flex gap-2 overflow-x-auto">
-            {renderTabButton('questionnaire', 'Questionnaire', ClipboardList, false)}
-            {renderTabButton('results', 'Results', BarChart2, !result)}
-            {renderTabButton('requirements', 'Requirements', ShieldCheck, !result)}
-          </div>
-        </div>
-      </div>
-
-      {activeTab === 'questionnaire' && renderQuestionnaire()}
-      {activeTab === 'results' && renderResults()}
-      {activeTab === 'requirements' && renderRequirements()}
+    <div className="max-w-2xl">
+      <PageHeader
+        crumbs={crumbs}
+        title="Assess an AI system"
+        subtitle={result ? undefined : 'Plain questions, no legal jargon. You can change your answers later.'}
+      />
+      {result ? renderResult(result) : renderStep(current)}
     </div>
   )
 }
-

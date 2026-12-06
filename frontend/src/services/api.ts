@@ -215,7 +215,10 @@ export const aiSystemsApi = {
     risk_level?: string
     compliance_status?: string
   }) => {
-    const { data } = await api.get('/ai-systems/', { params })
+    // The backend pages with skip/limit (default limit 50); callers pass a 1-based page.
+    const { page, ...rest } = params ?? {}
+    const query = page && page > 1 ? { ...rest, skip: (page - 1) * (rest.limit ?? 50) } : rest
+    const { data } = await api.get('/ai-systems/', { params: query })
     return ensureListResponse(data, 'AI systems')
   },
   get: async (id: number) => {
@@ -521,14 +524,15 @@ export interface GuardExplainResponse {
   latency_ms: number
 }
 
+// Matches backend GuardScanLogResponse: the log keeps a SHA-256 hash of the
+// prompt, never the prompt itself.
 export interface GuardScanLog {
-  id?: number
+  id: number
+  prompt_hash: string
   decision: 'allow' | 'sanitize' | 'block'
   confidence: number
-  reasoning: string
-  sanitized_prompt?: string | null
   matched_patterns: string[]
-  scanned_at?: string
+  created_at: string
 }
 
 export interface GuardHistoryResponse {
@@ -560,6 +564,26 @@ export const guardApi = {
     })
     return data
   },
+  stats: async (window: GuardStatsWindow = '7d'): Promise<GuardStatsResponse> => {
+    const { data } = await api.get<GuardStatsResponse>('/guard/stats', { params: { window } })
+    return data
+  },
+}
+
+export type GuardStatsWindow = '24h' | '7d' | '30d' | 'all'
+
+export interface GuardStatsBreakdown {
+  count: number
+  pct: number
+}
+
+export interface GuardStatsResponse {
+  window: string
+  total_scans: number
+  by_decision: Record<string, GuardStatsBreakdown>
+  by_detection_type: Record<string, GuardStatsBreakdown>
+  top_matched_patterns: { pattern: string; count: number }[]
+  scans_per_day: { date: string; count: number; allow: number; sanitize: number; block: number }[]
 }
 
 export interface ComplianceWidgetSummary {

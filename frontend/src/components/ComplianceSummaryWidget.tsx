@@ -1,64 +1,59 @@
+import { useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Bot, CheckCircle, Clock, AlertTriangle, FileWarning } from 'lucide-react'
-import { analyticsApi } from '../services/api'
+import { analyticsApi, type ComplianceWidgetSummary } from '../services/api'
+import { ErrorState, Metric } from './ui'
 
-const ITEMS = [
-  { key: 'total', label: 'Total AI Systems', icon: Bot, color: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20' },
-  { key: 'compliant', label: 'Compliant', icon: CheckCircle, color: 'text-green-600 bg-green-50 dark:bg-green-900/20' },
-  { key: 'pending_review', label: 'Pending Review', icon: Clock, color: 'text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20' },
-  { key: 'high_risk', label: 'High Risk', icon: AlertTriangle, color: 'text-red-600 bg-red-50 dark:bg-red-900/20' },
-  { key: 'documents_missing', label: 'Documents Missing', icon: FileWarning, color: 'text-orange-600 bg-orange-50 dark:bg-orange-900/20' },
-] as const
+const ITEMS: { key: keyof ComplianceWidgetSummary; label: string }[] = [
+  { key: 'total', label: 'AI systems' },
+  { key: 'compliant', label: 'Ready' },
+  { key: 'pending_review', label: 'In review' },
+  { key: 'high_risk', label: 'High risk' },
+  { key: 'documents_missing', label: 'Without documents' },
+]
 
+/**
+ * Account-wide counts from the analytics summary, as a quiet row of figures.
+ * The overview page shows the same numbers in its headline, so it does not
+ * render this; it stays available for other pages.
+ */
 export default function ComplianceSummaryWidget() {
+  const titleId = useId()
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['compliance-widget-summary'],
     queryFn: () => analyticsApi.widgetSummary(),
   })
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
-          Compliance Progress Summary
+    <section aria-labelledby={titleId}>
+      <div className="mb-3 flex items-baseline justify-between gap-4">
+        <h2 id={titleId} className="section-title">
+          Compliance summary
         </h2>
-        <Link to="/ai-systems" className="text-sm text-primary-600 hover:text-primary-500">
-          View all →
+        <Link to="/ai-systems" className="link text-sm">
+          View all
         </Link>
       </div>
 
-      {isLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 animate-pulse">
-          {ITEMS.map((item) => (
-            <div key={item.key} className="h-16 bg-gray-100 dark:bg-gray-700 rounded-lg" />
-          ))}
-        </div>
-      ) : isError ? (
-        <div className="text-center py-4">
-          <p className="text-sm text-gray-500 dark:text-gray-400">Unable to load summary.</p>
-          <button
-            onClick={() => refetch()}
-            className="mt-2 text-sm text-primary-600 hover:text-primary-500"
-          >
-            Retry
-          </button>
-        </div>
+      {isError ? (
+        <ErrorState title="Unable to load the summary" onRetry={() => refetch()} />
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div aria-busy={isLoading} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {ITEMS.map((item) => (
-            <div key={item.key} className="flex flex-col items-center text-center p-3 rounded-lg">
-              <div className={`p-2 rounded-lg ${item.color}`}>
-                <item.icon className="w-5 h-5" />
-              </div>
-              <p className="text-xl font-bold text-gray-900 dark:text-white mt-2">
-                {data?.[item.key] ?? 0}
-              </p>
-              <p className="text-xs text-gray-500 dark:text-gray-400">{item.label}</p>
-            </div>
+            <Metric
+              key={item.key}
+              label={item.label}
+              value={
+                isLoading ? (
+                  <span aria-hidden="true" className="skeleton my-1 block h-5 w-10" />
+                ) : (
+                  data?.[item.key] ?? 0
+                )
+              }
+            />
           ))}
         </div>
       )}
-    </div>
+    </section>
   )
 }

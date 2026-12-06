@@ -1,64 +1,33 @@
 import { useState, useEffect } from 'react'
 import { Sun, Moon } from 'lucide-react'
+import clsx from 'clsx'
 
-export default function ThemeToggle() {
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof document !== 'undefined') {
-      return document.documentElement.classList.contains('dark')
-    }
-    return false
-  })
+export default function ThemeToggle({ className }: { className?: string }) {
+  const [isDark, setIsDark] = useState(() =>
+    typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : false,
+  )
 
-  // Keep state in sync with actual DOM (e.g. from system preference changes in App.tsx)
+  // Keep in sync with the DOM, which App.tsx also updates when the system theme changes.
   useEffect(() => {
     const observer = new MutationObserver(() => {
       setIsDark(document.documentElement.classList.contains('dark'))
     })
-    
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class']
-    })
-    
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
     return () => observer.disconnect()
   }, [])
 
   const toggleTheme = () => {
-    const newTheme = !isDark
-    setIsDark(newTheme) // Optimistic update
-    
-    if (newTheme) {
-      document.documentElement.classList.add('dark')
-      localStorage.setItem('theme', 'dark')
-    } else {
-      document.documentElement.classList.remove('dark')
-      localStorage.setItem('theme', 'light')
-    }
+    const next = !isDark
+    setIsDark(next)
+    document.documentElement.classList.toggle('dark', next)
+    localStorage.setItem('theme', next ? 'dark' : 'light')
   }
 
+  const label = isDark ? 'Switch to light theme' : 'Switch to dark theme'
+
   return (
-    <button
-      type="button"
-      onClick={toggleTheme}
-      className="
-        p-2 
-        rounded-lg 
-        bg-white dark:bg-gray-800 
-        text-gray-800 dark:text-gray-200 
-        border border-gray-300 dark:border-gray-600 
-        hover:bg-gray-100 dark:hover:bg-gray-700 
-        transition-all duration-200 
-        shadow-sm
-      "
-      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-      title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-    >
-      {isDark ? (
-        <Sun className="w-5 h-5 text-yellow-400" />
-      ) : (
-        <Moon className="w-5 h-5 text-gray-700 dark:text-gray-200" />
-      )}
+    <button type="button" onClick={toggleTheme} className={clsx('btn-icon', className)} aria-label={label} title={label}>
+      {isDark ? <Sun className="h-[18px] w-[18px]" aria-hidden="true" /> : <Moon className="h-[18px] w-[18px]" aria-hidden="true" />}
     </button>
   )
 }
-

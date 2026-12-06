@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react";
+import { useId } from "react";
 import {
-  PieChart,
-  Pie,
+  Bar,
+  BarChart,
   Cell,
-  Tooltip,
-  Legend,
+  LabelList,
   ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
+import { Empty } from "./ui";
+import { RISK_ORDER, riskMeta, type Tone } from "../utils/risk";
 
 type RiskData = {
   name: string;
@@ -17,101 +21,150 @@ type Props = {
   data: RiskData[];
 };
 
-const riskCategoryTheme: Record<string, { fill: string }> = {
-  "Minimal Risk": { fill: "rgb(34 197 94)" },
-  "Limited Risk": { fill: "rgb(234 179 8)" },
-  "High Risk": { fill: "rgb(249 115 22)" },
-  "Unacceptable Risk": { fill: "rgb(239 68 68)" },
-};
-
-export default function ComplianceRiskChart({ data }: Props) {
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    const checkTheme = () => {
-      if (typeof document === "undefined") return;
-      setIsDark(document.documentElement.classList.contains("dark"));
-    };
-
-    checkTheme();
-
-    const observer = new MutationObserver(checkTheme);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class"],
-    });
-
-    return () => observer.disconnect();
-  }, []);
-
-  const chartTheme = isDark
-    ? { text: "#e5e7eb", tooltipBg: "#111827", tooltipBorder: "#4b5563" }
-    : { text: "#374151", tooltipBg: "#ffffff", tooltipBorder: "#d1d5db" };
-
-  const visibleData = data.filter((item) => item.value > 0);
-  const hasRiskData = visibleData.length > 0;
-
-  return (
-    <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6 shadow-sm">
-      <div className="flex items-center gap-2 mb-2">
-        <h2 className="text-xl font-semibold text-gray-900 dark:text-white">
-          Compliance Risk Distribution
-        </h2>
-      </div>
-
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-        Distribution of AI systems across EU AI Act risk categories.
-      </p>
-
-      <div className="w-full h-[350px]">
-        {!hasRiskData ? (
-          <div className="h-full rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/40 flex flex-col items-center justify-center px-6 text-center">
-            <p className="text-sm font-medium text-gray-700 dark:text-gray-200">
-              No risk distribution data available
-            </p>
-            <p className="mt-2 max-w-md text-sm text-gray-500 dark:text-gray-400">
-              Once systems are classified, this chart will show Minimal, Limited, High, and Unacceptable Risk distribution.
-            </p>
-          </div>
-        ) : (
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie
-                data={visibleData}
-                dataKey="value"
-                cx="50%"
-                cy="50%"
-                innerRadius={70}
-                outerRadius={110}
-                paddingAngle={3}
-                label={({ name, percent }) =>
-                  `${name}: ${((percent ?? 0) * 100).toFixed(0)}%`
-                }
-                labelLine={false}
-              >
-                {visibleData.map((item) => (
-                  <Cell
-                    key={item.name}
-                    fill={riskCategoryTheme[item.name as keyof typeof riskCategoryTheme].fill}
-                  />
-                ))}
-              </Pie>
-
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: chartTheme.tooltipBg,
-                  border: `1px solid ${chartTheme.tooltipBorder}`,
-                  color: chartTheme.text,
-                }}
-                labelStyle={{ color: chartTheme.text }}
-              />
-
-              <Legend wrapperStyle={{ color: chartTheme.text }} />
-            </PieChart>
-          </ResponsiveContainer>
-        )}
-      </div>
-    </div>
-  );
+interface Row {
+  key: string;
+  label: string;
+  value: number;
+  fill: string;
+  order: number;
 }
 
+// Theme tokens as CSS variables, so the bars follow light and dark mode.
+const TONE_FILL: Record<Tone, string> = {
+  danger: "rgb(var(--danger))",
+  warn: "rgb(var(--warn))",
+  ok: "rgb(var(--ok))",
+  brand: "rgb(var(--brand))",
+  neutral: "rgb(var(--line-strong))",
+};
+
+const ROW_HEIGHT = 44;
+
+/** "High Risk" -> the high tier. Unknown names keep their own label, in grey, last. */
+function toRows(data: RiskData[]): Row[] {
+  return data
+    .map((item) => {
+      const meta = riskMeta(item.name.trim().split(/\s+/)[0]);
+      return {
+        key: item.name,
+        label: meta?.label ?? item.name,
+        value: item.value,
+        fill: TONE_FILL[meta?.tone ?? "neutral"],
+        order: meta ? RISK_ORDER.indexOf(meta.level) : RISK_ORDER.length,
+      };
+    })
+    .sort((a, b) => a.order - b.order);
+}
+
+function share(value: number, total: number): number {
+  return total > 0 ? Math.round((value / total) * 100) : 0;
+}
+
+export default function ComplianceRiskChart({ data }: Props) {
+  const titleId = useId();
+  const rows = toRows(data);
+  const total = rows.reduce((sum, row) => sum + Math.max(0, row.value), 0);
+  const hasRiskData = rows.some((row) => row.value > 0);
+  const reduceMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+  return (
+    <section aria-labelledby={titleId} className="border-t border-line pt-5">
+      <h2 id={titleId} className="section-title">
+        Systems by risk tier
+      </h2>
+      <p className="meta mt-0.5">
+        How your AI systems split across the EU AI Act risk tiers.
+      </p>
+
+      {!hasRiskData ? (
+        <div className="mt-4">
+          <Empty
+            title="No assessed systems yet"
+            message="Once systems are classified, this shows how many sit in each risk tier."
+          />
+        </div>
+      ) : (
+        <>
+          <div
+            aria-hidden="true"
+            className="mt-4"
+            style={{ height: rows.length * ROW_HEIGHT + 8 }}
+          >
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                layout="vertical"
+                data={rows}
+                margin={{ top: 4, right: 40, bottom: 4, left: 0 }}
+              >
+                <XAxis type="number" hide allowDecimals={false} />
+                <YAxis
+                  type="category"
+                  dataKey="label"
+                  width={104}
+                  tickLine={false}
+                  axisLine={{ stroke: "rgb(var(--line-strong))" }}
+                  tick={{ fill: "rgb(var(--muted))", fontSize: 13 }}
+                />
+                <Tooltip
+                  cursor={{ fill: "rgb(var(--surface-2))" }}
+                  content={({ active, payload }) => {
+                    const row = payload?.[0]?.payload as Row | undefined;
+                    if (!active || !row) return null;
+                    return (
+                      <div className="rounded-md border border-line bg-surface px-3 py-2 text-[13px] text-ink">
+                        <p className="font-medium">{row.label}</p>
+                        <p className="text-muted">
+                          {row.value} {row.value === 1 ? "system" : "systems"},{" "}
+                          {share(row.value, total)}% of the total
+                        </p>
+                      </div>
+                    );
+                  }}
+                />
+                <Bar
+                  dataKey="value"
+                  barSize={20}
+                  radius={[0, 4, 4, 0]}
+                  isAnimationActive={!reduceMotion}
+                >
+                  {rows.map((row) => (
+                    <Cell key={row.key} fill={row.fill} />
+                  ))}
+                  <LabelList
+                    dataKey="value"
+                    position="right"
+                    offset={8}
+                    fill="rgb(var(--ink))"
+                    fontSize={13}
+                  />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          <table className="sr-only">
+            <caption>AI systems by risk tier</caption>
+            <thead>
+              <tr>
+                <th scope="col">Risk tier</th>
+                <th scope="col">Systems</th>
+                <th scope="col">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <th scope="row">{row.label}</th>
+                  <td>{row.value}</td>
+                  <td>{share(row.value, total)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+    </section>
+  );
+}
