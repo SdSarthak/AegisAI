@@ -122,7 +122,8 @@ class TestDocumentGeneration:
         assert "Technical Documentation" in data["title"]
 
         # Verify generated status
-        assert data["status"] == "generated"
+        # No LLM in tests: the template is saved as a labelled draft.
+        assert data["status"] == ("draft" if data["is_template"] else "generated")
 
         app.dependency_overrides.clear()
 

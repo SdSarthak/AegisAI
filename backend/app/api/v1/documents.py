@@ -5,7 +5,11 @@ This module provides endpoints for:
   - POST /documents/generate  : Generate AI compliance documents using LLM
   - GET  /documents/           : List all documents for the authenticated user
   - GET  /documents/{id}       : Retrieve a specific document
-  - PATCH /documents/{id}      : Update document content or metadata
+  - PUT  /documents/{id}       : Update document content (saves a version)
+  - PATCH /documents/{id}      : Update title, content or status
+  - PATCH /documents/{id}/status : Move a document through review
+  - POST /documents/{id}/regenerate : Redraft a document with AI drafting
+  - GET  /documents/{id}/versions, /diff : Version history and comparison
   - DELETE /documents/{id}     : Delete a document
   - GET  /documents/{id}/pdf   : Export document as PDF
   - POST /documents/{id}/share : Generate a shareable link for a document
@@ -25,24 +29,41 @@ from jose.exceptions import ExpiredSignatureError
 
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Optional
 from io import BytesIO
 from html import escape as html_escape
 from urllib.parse import quote
 import difflib
+import logging
 import re
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.rate_limit import document_generation_rate_limiter
 from app.core.security import get_current_user
+from app.api.v1.notifications import create_notification
+from app.models.notification import NotificationType
 from app.models.user import User
 from app.models.ai_system import AISystem
 from app.models.document import Document, DocumentVersion, DocumentType, DocumentStatus
-from app.modules.llm.document_generator import generate_compliance_narrative
+from app.modules.llm.document_generator import (
+    generate_compliance_narrative,
+    llm_failure_reason,
+    template_banner,
+)
+from app.modules.llm.llm_client import (
+    LLM_FAILURE_ERROR,
+    LLM_FAILURE_NOT_CONFIGURED,
+    LLM_FAILURE_QUOTA,
+)
 from app.schemas.document import (
     DocumentCreate,
     DocumentResponse,
     DocumentGenerateRequest,
+    DocumentGenerateResponse,
+    DocumentRegenerateRequest,
+    DocumentStatusUpdateRequest,
+    DocumentUpdate,
     DocumentShareResponse,
     DocumentUpdateRequest,
     DocumentTemplateResponse,
@@ -63,6 +84,216 @@ from reportlab.lib.enums import TA_LEFT, TA_CENTER
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+
+# Versions kept per document; older ones are pruned.
+MAX_DOCUMENT_VERSIONS = 50
+DOCUMENT_GENERATION_WINDOW_SECONDS = 24 * 60 * 60
+
+# Review workflow. Content edits also move reviewed/approved documents back
+# to draft, and archived documents are read-only until restored to draft.
+ALLOWED_STATUS_TRANSITIONS = {
+    DocumentStatus.DRAFT: {DocumentStatus.REVIEWED, DocumentStatus.ARCHIVED},
+    DocumentStatus.GENERATED: {DocumentStatus.REVIEWED, DocumentStatus.ARCHIVED},
+    DocumentStatus.REVIEWED: {
+        DocumentStatus.APPROVED,
+        DocumentStatus.DRAFT,
+        DocumentStatus.ARCHIVED,
+    },
+    DocumentStatus.APPROVED: {DocumentStatus.DRAFT, DocumentStatus.ARCHIVED},
+    DocumentStatus.ARCHIVED: {DocumentStatus.DRAFT},
+}
+
+# Shown to the user when generation saved a template instead of an AI draft.
+TEMPLATE_FALLBACK_NOTICES = {
+    LLM_FAILURE_QUOTA: (
+        "AI drafting is unavailable because today's shared AI quota has been "
+        "reached, so this document was saved as a template. Fill in the "
+        "bracketed sections, or regenerate it later."
+    ),
+    LLM_FAILURE_NOT_CONFIGURED: (
+        "AI drafting isn't set up on this server, so this document was saved "
+        "as a template. Fill in the bracketed sections."
+    ),
+    LLM_FAILURE_ERROR: (
+        "The AI service returned an error, so this document was saved as a "
+        "template. Fill in the bracketed sections, or regenerate it later."
+    ),
+}
+
+# Returned when a regeneration can't reach the AI service.
+REGENERATE_FAILURE_DETAILS = {
+    LLM_FAILURE_QUOTA: (
+        "AI drafting is unavailable because today's shared AI quota has been "
+        "reached. Your document was not changed. Try again later."
+    ),
+    LLM_FAILURE_NOT_CONFIGURED: (
+        "AI drafting isn't set up on this server. Your document was not changed."
+    ),
+    LLM_FAILURE_ERROR: (
+        "The AI service returned an error. Your document was not changed. "
+        "Try again later."
+    ),
+}
+
+
+def _get_owned_document(db: Session, document_id: int, user_id: int) -> Document:
+    document = (
+        db.query(Document)
+        .filter(Document.id == document_id, Document.owner_id == user_id)
+        .first()
+    )
+    if not document:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        )
+    return document
+
+
+def _ensure_editable(document: Document) -> None:
+    if document.status == DocumentStatus.ARCHIVED:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Archived documents are read-only. Restore the document to draft before editing it.",
+        )
+
+
+def _next_version(version: Optional[str]) -> str:
+    """Bump the minor part of a version label: 1.0 -> 1.1 -> 1.2."""
+    parts = (version or "").strip().split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{int(parts[0])}.{int(parts[1]) + 1}"
+    if len(parts) == 1 and parts[0].isdigit():
+        return f"{int(parts[0])}.1"
+    return "1.1"
+
+
+def _prune_versions(db: Session, document_id: int) -> None:
+    stale_ids = [
+        row.id
+        for row in db.query(DocumentVersion.id)
+        .filter(DocumentVersion.document_id == document_id)
+        .order_by(DocumentVersion.id.desc())
+        .offset(MAX_DOCUMENT_VERSIONS)
+        .all()
+    ]
+    if stale_ids:
+        db.query(DocumentVersion).filter(DocumentVersion.id.in_(stale_ids)).delete(
+            synchronize_session=False
+        )
+
+
+def _save_content_change(
+    db: Session, document: Document, new_content: str, reason: str
+) -> bool:
+    """Replace a document's content, keeping both versions in its history.
+
+    Before overwriting, the previous content is saved as a version unless the
+    latest version already holds it. The version number is bumped and the new
+    content saved too, so the history ends with the current version and the
+    compare page can show the latest change. Returns False when nothing changed.
+    """
+    old_content = document.content or ""
+    if new_content == old_content:
+        return False
+
+    latest = (
+        db.query(DocumentVersion)
+        .filter(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.id.desc())
+        .first()
+    )
+    if latest is None or latest.content != old_content:
+        db.add(
+            DocumentVersion(
+                document_id=document.id,
+                version_number=document.version or "1.0",
+                content=old_content,
+                regeneration_reason="Original" if latest is None else "Saved before edit",
+            )
+        )
+
+    document.version = _next_version(document.version)
+    document.content = new_content
+    db.add(
+        DocumentVersion(
+            document_id=document.id,
+            version_number=document.version,
+            content=new_content,
+            regeneration_reason=reason,
+        )
+    )
+    db.flush()
+    _prune_versions(db, document.id)
+    return True
+
+
+def _status_after_edit(current: DocumentStatus) -> DocumentStatus:
+    if current in (DocumentStatus.REVIEWED, DocumentStatus.APPROVED):
+        return DocumentStatus.DRAFT
+    return current
+
+
+def _apply_status_change(document: Document, new_status: DocumentStatus) -> bool:
+    """Move a document to ``new_status`` if the workflow allows it."""
+    current = document.status or DocumentStatus.DRAFT
+    if new_status == current:
+        return False
+    if new_status not in ALLOWED_STATUS_TRANSITIONS.get(current, set()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"A {current.value} document can't be marked {new_status.value}.",
+        )
+    document.status = new_status
+    return True
+
+
+def _enforce_generation_limit(user_id: int) -> None:
+    """Cap AI-drafted documents per user per day; every user shares one LLM quota."""
+    limit = settings.DOCUMENT_GENERATION_DAILY_LIMIT
+    limited, retry_after = document_generation_rate_limiter.check_and_consume(
+        key=f"documents:generate:{user_id}",
+        limit=limit,
+        window_seconds=DOCUMENT_GENERATION_WINDOW_SECONDS,
+        fail_closed=True,
+    )
+    if limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"You've reached today's limit of {limit} AI-drafted documents. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _latest_assessment(db: Session, ai_system_id: int):
+    from app.models.ai_system import RiskAssessment
+
+    return (
+        db.query(RiskAssessment)
+        .filter(RiskAssessment.ai_system_id == ai_system_id)
+        .order_by(RiskAssessment.assessed_at.desc())
+        .first()
+    )
+
+
+def _template_content(template: str, ai_system: AISystem, user: User, reason: str) -> str:
+    """Fill a document template, headed by a banner saying AI drafting was unavailable."""
+    body = template.format(
+        system_name=ai_system.name,
+        version=ai_system.version or "1.0",
+        use_case=ai_system.use_case or "Not specified",
+        sector=ai_system.sector or "Not specified",
+        description=ai_system.description or "No description provided",
+        risk_level=ai_system.risk_level.value if ai_system.risk_level else "Not assessed",
+        date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        company_name=user.company_name or "Not specified",
+        classification_reasons="See risk assessment details",
+        recommendations="Based on risk assessment",
+        requirements="See applicable requirements above",
+        next_steps="Complete all checklist items",
+    )
+    return f"{template_banner(reason)}\n\n{body.strip()}\n"
+
 
 def create_share_token(document_id: int, owner_id: int):
     expire = datetime.now(timezone.utc) + timedelta(
@@ -569,7 +800,7 @@ def list_document_versions(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     return db.query(DocumentVersion).filter(
         DocumentVersion.document_id == document_id
-    ).order_by(DocumentVersion.created_at.asc()).all()
+    ).order_by(DocumentVersion.created_at.asc(), DocumentVersion.id.asc()).all()
 
 
 @router.get("/{document_id}/diff", response_model=DocumentDiffResponse)
@@ -675,29 +906,87 @@ def update_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    """Update the content of an existing document."""
-    # Fetch document
-    document = db.query(Document).filter(
-        Document.id == document_id,
-        Document.owner_id == current_user.id
-    ).first()
-    
-    if not document:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Document not found"
-        )
-    
-    # Update content
-    document.content = body.content
-    db.commit()
-    db.refresh(document)
-    
+    """Update a document's content, saving the change in its version history.
+
+    Unchanged content is a no-op. Editing a reviewed or approved document
+    moves it back to draft.
+    """
+    document = _get_owned_document(db, document_id, current_user.id)
+    _ensure_editable(document)
+
+    if _save_content_change(db, document, body.content, reason="Edited"):
+        document.status = _status_after_edit(document.status)
+        db.commit()
+        db.refresh(document)
+
     return document
+
+
+@router.patch("/{document_id}", response_model=DocumentResponse)
+def patch_document(
+    document_id: int,
+    body: DocumentUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Update a document's title, content and/or status.
+
+    Content changes are versioned like PUT; a status change follows the same
+    rules as PATCH /{id}/status and is applied after any content change.
+    """
+    document = _get_owned_document(db, document_id, current_user.id)
+    changed = False
+
+    if body.title is not None or body.content is not None:
+        _ensure_editable(document)
+    if body.title is not None and body.title != document.title:
+        document.title = body.title
+        changed = True
+    if body.content is not None and _save_content_change(
+        db, document, body.content, reason="Edited"
+    ):
+        document.status = _status_after_edit(document.status)
+        changed = True
+    if body.status is not None and _apply_status_change(document, body.status):
+        changed = True
+
+    if changed:
+        db.commit()
+        db.refresh(document)
+    return document
+
+
+@router.patch("/{document_id}/status", response_model=DocumentResponse)
+def update_document_status(
+    document_id: int,
+    body: DocumentStatusUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Move a document through review.
+
+    draft/generated -> reviewed -> approved; reviewed/approved -> draft;
+    any -> archived; archived -> draft (restore). Anything else is a 400.
+    Setting the current status again is a no-op.
+    """
+    document = _get_owned_document(db, document_id, current_user.id)
+    previous = document.status
+    if _apply_status_change(document, body.status):
+        db.commit()
+        db.refresh(document)
+        logger.info(
+            "Document %s status changed from %s to %s by user %s",
+            document.id,
+            previous.value if previous else None,
+            document.status.value,
+            current_user.id,
+        )
+    return document
+
 
 @router.post(
     "/generate",
-    response_model=DocumentResponse,
+    response_model=DocumentGenerateResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def generate_document(
@@ -705,7 +994,12 @@ def generate_document(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Generate a compliance document for a user's AI system."""
+    """Generate a compliance document for a user's AI system.
+
+    If AI drafting is unavailable the document is saved as a draft template
+    with a banner at the top, ``is_template`` is true, ``notice`` says why and
+    the user gets a notification.
+    """
     # Get the AI system
     ai_system = (
         db.query(AISystem)
@@ -728,13 +1022,11 @@ def generate_document(
             detail=f"No template available for {request.document_type}",
         )
 
-    # Get latest risk assessment if available
-    from app.models.ai_system import RiskAssessment
+    _enforce_generation_limit(current_user.id)
 
-    assessment = db.query(RiskAssessment).filter(
-        RiskAssessment.ai_system_id == ai_system.id
-    ).order_by(RiskAssessment.assessed_at.desc()).first()
-    
+    assessment = _latest_assessment(db, ai_system.id)
+
+    fallback_reason: Optional[str] = None
     try:
         content = generate_compliance_narrative(
             document_type=request.document_type,
@@ -743,25 +1035,11 @@ def generate_document(
             company_name=current_user.company_name
         )
     except Exception as e:
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.warning(f"LLM generation failed, falling back to template: {str(e)}")
-        
-        from datetime import datetime
-        content = template.format(
-            system_name=ai_system.name,
-            version=ai_system.version or "1.0",
-            use_case=ai_system.use_case or "Not specified",
-            sector=ai_system.sector or "Not specified",
-            description=ai_system.description or "No description provided",
-            risk_level=ai_system.risk_level.value if ai_system.risk_level else "Not assessed",
-            date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-            company_name=current_user.company_name or "Not specified",
-            classification_reasons="See risk assessment details",
-            recommendations="Based on risk assessment",
-            requirements="See applicable requirements above",
-            next_steps="Complete all checklist items"
+        fallback_reason = llm_failure_reason(e)
+        logger.warning(
+            "AI drafting failed (%s), saving a template instead: %s", fallback_reason, e
         )
+        content = _template_content(template, ai_system, current_user, fallback_reason)
 
     # Create document
     document = Document(
@@ -769,14 +1047,92 @@ def generate_document(
         ai_system_id=ai_system.id,
         title=f"{request.document_type.value.replace('_', ' ').title()} - {ai_system.name}",
         document_type=request.document_type,
-        status=DocumentStatus.GENERATED,
+        status=DocumentStatus.DRAFT if fallback_reason else DocumentStatus.GENERATED,
         content=content,
     )
     db.add(document)
     db.commit()
     db.refresh(document)
 
-    return document
+    notice = None
+    if fallback_reason:
+        notice = TEMPLATE_FALLBACK_NOTICES[fallback_reason]
+        try:
+            create_notification(
+                db=db,
+                user_id=current_user.id,
+                notification_type=NotificationType.DOCUMENT_GENERATED.value,
+                title="Document saved as a template",
+                message=f"{document.title}: {notice}",
+                resource_type="document",
+                resource_id=document.id,
+            )
+        except Exception:
+            db.rollback()
+            logger.warning("Failed to create template notification for document %s", document.id)
+
+    response = DocumentGenerateResponse.model_validate(document)
+    response.notice = notice
+    return response
+
+
+@router.post("/{document_id}/regenerate", response_model=DocumentGenerateResponse)
+def regenerate_document(
+    document_id: int,
+    body: Optional[DocumentRegenerateRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Redraft a document with AI drafting, keeping the old content as a version.
+
+    The new draft has status "generated". If AI drafting is unavailable the
+    document is left unchanged and a 503 explains why. Counts toward the
+    daily AI-drafted document limit.
+    """
+    document = _get_owned_document(db, document_id, current_user.id)
+    _ensure_editable(document)
+
+    if document.ai_system_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This document isn't linked to an AI system, so it can't be regenerated.",
+        )
+    ai_system = (
+        db.query(AISystem)
+        .filter(
+            AISystem.id == document.ai_system_id, AISystem.owner_id == current_user.id
+        )
+        .first()
+    )
+    if not ai_system:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="AI system not found"
+        )
+
+    _enforce_generation_limit(current_user.id)
+
+    try:
+        content = generate_compliance_narrative(
+            document_type=document.document_type,
+            ai_system=ai_system,
+            risk_assessment=_latest_assessment(db, ai_system.id),
+            company_name=current_user.company_name,
+        )
+    except Exception as e:
+        reason = llm_failure_reason(e)
+        logger.warning("AI redrafting of document %s failed (%s): %s", document.id, reason, e)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=REGENERATE_FAILURE_DETAILS.get(reason, REGENERATE_FAILURE_DETAILS[LLM_FAILURE_ERROR]),
+        )
+
+    note = (body.reason or "").strip() if body else ""
+    if _save_content_change(db, document, content, reason=note or "Regenerated"):
+        document.status = DocumentStatus.GENERATED
+        db.commit()
+        db.refresh(document)
+
+    return DocumentGenerateResponse.model_validate(document)
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

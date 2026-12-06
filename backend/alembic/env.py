@@ -60,7 +60,9 @@ def run_migrations_online() -> None:
     
     # 2. Inject your local environment URL right into the Alembic context before engine creation
     if hasattr(settings, "DATABASE_URL") and settings.DATABASE_URL:
-        config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+        # The config parser treats % as interpolation; escape it so passwords
+        # with URL-encoded characters survive.
+        config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),

@@ -13,9 +13,12 @@ from app.schemas.ai_system import (
     RiskClassificationRequest,
     RiskClassificationResponse,
     QuestionnaireRiskFactor,
+    ChecklistItemSchema,
 )
 from app.schemas.explain import ExplainRequest, ExplainResponse
 from app.modules.explainer.engine import explain_risk
+from app.modules.compliance.eu_ai_act import checklist_for, classify_use_case
+from app.modules.compliance.progress import notify_assessment, refresh_compliance
 
 router = APIRouter()
 
@@ -190,6 +193,11 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
         if getattr(data, field, False)
     ]
 
+    # The use case answer counts too; the highest tier of it and the flags wins.
+    use_case_risk = classify_use_case(data.use_case_category)
+    if use_case_risk and use_case_risk.level == "unacceptable":
+        triggered_prohibitions.append(use_case_risk.reason)
+
     if triggered_prohibitions:
         risk_level = RiskLevel.UNACCEPTABLE
         reasons.extend(triggered_prohibitions)
@@ -197,7 +205,7 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
             "This AI system is prohibited under Article 5 of the EU AI Act "
             "and must not be placed on the market, put into service, or used."
         )
-        return RiskClassificationResponse(
+        return _with_checklist(RiskClassificationResponse(
             risk_level=risk_level,
             confidence=0.99,
             reasons=reasons,
@@ -207,7 +215,7 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
                 "Consult legal counsel regarding Article 5 compliance obligations.",
                 "Review whether any Article 5 exceptions apply to your use case.",
             ],
-        )
+        ))
 
     # Check for HIGH risk (Article 6 + Annex III)
     high_risk_indicators = []
@@ -277,6 +285,10 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
             "System makes automated decisions without meaningful human oversight (Article 6)"
         )    
 
+    if use_case_risk and use_case_risk.level == "high":
+        high_risk_indicators.append("High-risk use case")
+        reasons.append(use_case_risk.reason)
+
     # Determine if HIGH risk
     if high_risk_indicators:
         risk_level = RiskLevel.HIGH
@@ -286,8 +298,11 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
         or data.emotion_recognition
         or data.generates_synthetic_content
         or data.biometric_categorization
+        or (use_case_risk and use_case_risk.level == "limited")
     ):
         risk_level = RiskLevel.LIMITED
+        if use_case_risk and use_case_risk.level == "limited":
+            reasons.append(use_case_risk.reason)
         if data.interacts_with_humans:
             reasons.append("System interacts directly with humans (e.g., chatbot)")
             requirements.append(
@@ -338,14 +353,37 @@ def classify_risk(data: RiskClassificationRequest) -> RiskClassificationResponse
     nist_data = EU_TO_NIST_MAPPING.get(risk_level.value.upper())
     nist_mapping = NISTMapping(**nist_data) if nist_data else None
     
-    return RiskClassificationResponse(
+    return _with_checklist(RiskClassificationResponse(
         risk_level=risk_level,
         confidence=confidence if not triggered_prohibitions else 0.99,
         reasons=reasons,
         requirements=requirements,
         next_steps=next_steps,
         nist_mapping=nist_mapping,
-    )
+    ))
+
+
+def _with_checklist(result: RiskClassificationResponse) -> RiskClassificationResponse:
+    result.checklist = [
+        ChecklistItemSchema(id=item.id, label=item.label, article=item.article, required=item.required)
+        for item in checklist_for(result.risk_level.value)
+    ]
+    return result
+
+
+def _save_result(
+    db: Session, system: AISystem, result: RiskClassificationResponse, user_id: int
+) -> None:
+    """Store a classification on the system and recalculate its score and status."""
+    # Set before refresh_compliance flushes, so the change history records it.
+    system._changed_by_id = user_id
+    previous_risk = system.risk_level
+    system.risk_level = result.risk_level
+    refresh_compliance(db, system, classified=True, previous_risk=previous_risk)
+    notify_assessment(db, system)
+    result.compliance_score = system.compliance_score
+    result.compliance_status = system.compliance_status
+    result.checklist_progress = system.checklist_progress
 
 
 @router.post("/classify", response_model=RiskClassificationResponse)
@@ -377,9 +415,8 @@ def classify_and_save(
 
     result = classify_risk(data)
 
-    system.risk_level = result.risk_level
-    system.compliance_status = ComplianceStatus.IN_PROGRESS
     system.questionnaire_responses = data.model_dump()
+    _save_result(db, system, result, current_user.id)
 
     assessment = RiskAssessment(
         ai_system_id=system.id,
@@ -490,9 +527,8 @@ def bulk_classify_systems(
             continue
 
         result = classify_risk(classification_data)
-        system.risk_level = result.risk_level
-        system.compliance_status = ComplianceStatus.IN_PROGRESS
         system.questionnaire_responses = classification_data.model_dump()
+        _save_result(db, system, result, current_user.id)
 
         assessment = RiskAssessment(
             ai_system_id=system.id,

@@ -1,9 +1,10 @@
 import { type FormEvent, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import CopyButton from '../components/CopyButton'
 import GuardExplanation from '../components/GuardExplanation'
+import ExplainButton from '../components/ExplainButton'
 import {
   Badge,
   Empty,
@@ -429,17 +430,7 @@ export default function GuardConsole() {
                   Result
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleExplain}
-                    disabled={isExplaining}
-                    className="btn-secondary btn-sm"
-                    title="Generate token-level attribution for this scan"
-                    aria-label="Explain this verdict"
-                  >
-                    {isExplaining && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                    {isExplaining ? 'Explaining…' : 'Explain'}
-                  </button>
+                  <ExplainButton busy={isExplaining} onClick={handleExplain} />
                   <CopyButton
                     text={responsePayload}
                     label="Copy response"

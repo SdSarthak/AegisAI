@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.rag_feedback import RAGFeedback
+from app.modules.rag.citations import source_label
 
 logger = logging.getLogger("aegisai.rag.stream")
 
@@ -119,7 +120,8 @@ def _build_context_and_citations(
         content = (doc.page_content or "").strip()
         if not content:
             continue
-        source = str(doc.metadata.get("source", "")) if doc.metadata else ""
+        # The original file name (or regulation section), never the server path.
+        source = source_label(doc.metadata)
 
         # Stop adding to context once we hit the budget (but keep collecting
         # citations — the user still benefits from seeing what *would* have

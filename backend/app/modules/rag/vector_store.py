@@ -201,6 +201,11 @@ def load_vector_store(user_id: int | None = None) -> Any:
         return cached
 
     index_path = _get_index_path(user_id)
+    if user_id is not None:
+        # The local disk may have been wiped; bring the index back from the database.
+        from app.modules.rag.index_store import ensure_user_index_local
+
+        ensure_user_index_local(None, user_id)
     if not os.path.exists(index_path):
         raise FileNotFoundError(
             f"FAISS index not found at '{index_path}'. "
@@ -226,8 +231,21 @@ def load_vector_store(user_id: int | None = None) -> Any:
     return vector_store
 
 
+def forget_vector_store(user_id: int | None = None) -> None:
+    """Drop the cached index of a user whose index was removed from disk."""
+    with _vector_store_cache_lock:
+        _vector_store_cache.pop(user_id, None)
+
+
 def check_index_exists(user_id: int | None = None) -> bool:
-    """Check if FAISS index exists on disk for the given user (or globally)."""
+    """Check if FAISS index exists on disk for the given user (or globally).
+
+    A user's index is first restored from the database if the disk lost it.
+    """
+    if user_id is not None:
+        from app.modules.rag.index_store import ensure_user_index_local
+
+        ensure_user_index_local(None, user_id)
     return os.path.exists(_get_index_path(user_id))
 
 

@@ -42,6 +42,8 @@ guard/models/
 faiss_index/
 backend/data/regulatory_docs/
 backend/faiss_data/
+backend/data/shared_index/
+backend/data/shared_index.building/
 backend/mlruns/
 
 # Node / frontend

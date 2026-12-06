@@ -26,7 +26,7 @@ class UserCreate(BaseModel):
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(..., max_length=128)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -72,7 +72,7 @@ class UserStatsResponse(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
+    current_password: str = Field(..., max_length=128)
     new_password: str = Field(..., max_length=128)
 
     @field_validator("new_password")
