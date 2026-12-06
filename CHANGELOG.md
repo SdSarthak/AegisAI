@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - Free hosted deployment ([docs/deployment.md](docs/deployment.md)). `render.yaml` deploys the `prod` branch to Render's free plan, with Neon Postgres and Groq, and Vercel serves the frontend. `staging` and `prod` are release branches that maintainers update from `main`.
 - `EMBEDDING_PROVIDER=huggingface` runs a Hugging Face embedding model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend, through fastembed (ONNX Runtime, no PyTorch). RAG then works without Ollama or a paid embeddings API.
+- `MLFLOW_ENABLED` (default `true`) turns MLflow logging of RAG queries on or off. Importing MLflow costs about 70 MB, so the hosted image turns it off.
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404.
 
 ### Changed
@@ -23,6 +24,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Unused dependencies: `stripe`, `opentelemetry-api` and `opentelemetry-sdk` (backend); `react-hook-form`, `@hookform/resolvers`, `zod`, `clsx` and `tailwind-merge` (frontend). The unused `STRIPE_*` and `OTEL_*` settings are gone too.
 
 ### Fixed
+- Every RAG query failed with "LangChain RetrievalQA is unavailable in this environment". `langchain.chains` exports `RetrievalQA` lazily, so the fallback shim was installed before the real class loaded and shadowed it.
+- The Groq examples used `llama-3.3-70b-versatile`, which Groq has retired. They now use `openai/gpt-oss-20b`.
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
 
 ## [0.2.0] — 2026-12-01
