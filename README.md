@@ -185,12 +185,6 @@ cp backend/.env.example backend/.env
 | `FAISS_INDEX_PATH` | Filesystem path for persisted FAISS index. | Optional | `faiss_index` |
 | `S3_BUCKET_NAME` | Bucket used for optional document/object storage integration. | Optional | `aegisai-docs` |
 | `MLFLOW_TRACKING_URI` | Remote MLflow server URI. Leave empty for local `./mlruns`. | Optional | `http://localhost:5000` |
-| `STRIPE_SECRET_KEY` | Stripe secret key for billing features. | Optional | `sk_test_...` |
-| `STRIPE_PUBLISHABLE_KEY` | Stripe publishable key for frontend billing flows. | Optional | `pk_test_...` |
-| `STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret for event validation. | Optional | `whsec_...` |
-| `STRIPE_PRICE_STARTER` | Stripe Price ID for starter plan. | Optional | `price_123` |
-| `STRIPE_PRICE_GROWTH` | Stripe Price ID for growth plan. | Optional | `price_456` |
-| `STRIPE_PRICE_SCALE` | Stripe Price ID for scale plan. | Optional | `price_789` |
 
 ### Common Setup Profiles
 
@@ -247,13 +241,12 @@ AegisAI/
 │   │       ├── llm/         # OpenAI-compatible LLM client
 │   │       └── badge/       # SVG compliance badge generator
 │   ├── data/
-│   │   ├── regulatory_qa.csv        # 75-row QA dataset (EU AI Act, GDPR, ISO 42001)
 │   │   └── regulatory_docs/         # Add your regulatory PDFs here
 │   └── tests/               # Pytest suite — unit + integration tests
 ├── frontend/                # React + TypeScript dashboard
 │   └── src/
 │       ├── pages/           # Dashboard, AISystems, Classification, Documents,
-│       │                    #   Analytics, Notifications, Onboarding, Login, Register
+│       │                    #   Analytics, Notifications, Login, Register
 │       ├── components/      # Layout, ComplianceChecklist, DocumentEditor,
 │       │                    #   NotificationBell, ThemeToggle
 │       ├── services/api.ts  # Axios client for all endpoints
@@ -262,7 +255,7 @@ AegisAI/
 ├── mcp/                     # Model Context Protocol server scaffold
 ├── infra/                   # Kubernetes Deployment + HPA configs
 ├── notebooks/               # Jupyter — train Guard classifier on GPU (Colab-ready)
-├── scripts/                 # scan_prompts.py CLI for scanning .prompts/ files
+├── scripts/                 # compliance_check.py for the reusable GitHub Action
 ├── postman/                 # Postman collection for all API endpoints
 ├── docs/                    # Architecture, API reference, module guides
 └── docker-compose.yml

@@ -14,7 +14,6 @@ The Guard module is a four-layer prompt injection defence pipeline. It sits betw
 - [Layer 4 — Sanitizer](#layer-4--sanitizer)
 - [Rate limiting](#rate-limiting)
 - [Using the API](#using-the-api)
-- [Guard scan in CI](#guard-scan-in-ci)
 - [Standalone SDK](#standalone-sdk)
 - [Training your own classifier](#training-your-own-classifier)
 - [Configuration reference](#configuration-reference)
@@ -339,20 +338,6 @@ curl -X POST http://localhost:8000/api/v1/guard/explain \
 
 The Guard Console UI (`/guard`) renders the response inline with
 color-coded tokens — click *Explain* under any scan result.
-
----
-
-## Guard scan in CI
-
-AegisAI ships a GitHub Action (`.github/workflows/guard-scan.yml`) that automatically scans `.prompts/` files on every PR. If any prompt is classified as malicious, the CI check fails.
-
-Run the scan locally:
-
-```bash
-python scripts/scan_prompts.py --dir .prompts/ --api http://localhost:8000
-```
-
-Tests for the scan script are in `tests/test_scan_prompts.py`.
 
 ---
 

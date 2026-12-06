@@ -19,19 +19,12 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
-    # Stripe (optional — leave blank to disable billing)
-    STRIPE_SECRET_KEY: str = ""
-    STRIPE_PUBLISHABLE_KEY: str = ""
-    STRIPE_WEBHOOK_SECRET: str = ""
     # OAuth
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
     FRONTEND_URL: str = "http://localhost:5173"
-    STRIPE_PRICE_STARTER: str = ""
-    STRIPE_PRICE_GROWTH: str = ""
-    STRIPE_PRICE_SCALE: str = ""
 
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -82,11 +75,6 @@ class Settings(BaseSettings):
     RAG_TOTAL_BUDGET_BYTES: int = 50 * 1024 * 1024
     RAG_CACHE_TTL_SECONDS: int = 24 * 60 * 60
     RAG_CACHE_SIMILARITY_THRESHOLD: float = 0.92
-
-    # Observability (OpenTelemetry)
-    OTEL_SERVICE_NAME: str = "aegis-backend"
-    OTEL_METRICS_EXPORTER: str = "prometheus"
-    OTEL_TRACES_EXPORTER: str = "none"
 
     class Config:
         env_file = ".env"

@@ -21,10 +21,10 @@
 │                         React 18 Frontend                            │
 │                                                                      │
 │  Dashboard · AI Systems · Classification · Documents · Analytics     │
-│  Notifications · Onboarding · [RAG Chat — in progress]              │
+│  Notifications · [RAG Chat — in progress]                           │
 │                                                                      │
 │  Zustand auth store · TanStack Query · Tailwind CSS                  │
-│  react-hot-toast · react-hook-form + zod                             │
+│  react-hot-toast                                                     │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │  REST/JSON  (axios + Bearer JWT)
 ┌───────────────────────────────▼──────────────────────────────────────┐
@@ -109,8 +109,6 @@ A four-layer defence pipeline that inspects every prompt before it reaches an LL
 | `modules/guard/models/classifier/` | Standard output location for the fine-tuned classifier |
 | `api/v1/guard.py` | REST endpoint with per-user rate limiting |
 | `guard-sdk/` | Standalone package (`pip install aegisai-guard`) |
-| `scripts/scan_prompts.py` | CLI to scan `.prompts/` files against the Guard API |
-| `.github/workflows/guard-scan.yml` | CI action — scans `.prompts/` on every PR |
 | `notebooks/train_guard_classifier.ipynb` | Colab fine-tuning notebook |
 
 **Regex categories:**
@@ -147,7 +145,6 @@ A retrieval-augmented generation pipeline with answer quality feedback.
 | `modules/rag/ml_flow.py` | MLflow query tracking stub |
 | `api/v1/rag.py` | Query, feedback, and low-quality-chunk endpoints |
 | `models/rag_feedback.py` | Vote storage per answer |
-| `data/regulatory_qa.csv` | 75-row QA evaluation dataset |
 
 ---
 
@@ -361,7 +358,6 @@ AegisAI/
 │   │   ├── tasks/scheduler.py       ← APScheduler scaffold
 │   │   └── main.py                  ← FastAPI app, CORS, router mount
 │   ├── data/
-│   │   ├── regulatory_qa.csv        ← 75-row QA evaluation dataset
 │   │   └── regulatory_docs/         ← Add regulatory PDFs here
 │   ├── tests/
 │   │   ├── conftest.py              ← Shared fixtures (TestClient, DB session)
@@ -383,7 +379,7 @@ AegisAI/
 │       ├── pages/
 │       │   ├── Dashboard.tsx, AISystems.tsx, Classification.tsx
 │       │   ├── Documents.tsx, Analytics.tsx, Notifications.tsx
-│       │   ├── Onboarding.tsx, Login.tsx, Register.tsx
+│       │   ├── Login.tsx, Register.tsx
 │       ├── components/
 │       │   ├── Layout.tsx, ComplianceChecklist.tsx, DocumentEditor.tsx
 │       │   ├── NotificationBell.tsx, ThemeToggle.tsx
@@ -396,7 +392,7 @@ AegisAI/
 │   ├── deployment.yaml              ← Kubernetes Deployment + Service + PVC
 │   └── hpa.yaml                     ← HorizontalPodAutoscaler
 ├── notebooks/train_guard_classifier.ipynb
-├── scripts/scan_prompts.py          ← CLI Guard scan for .prompts/ files
+├── scripts/compliance_check.py      ← check run by the reusable GitHub Action
 ├── postman/AegisAI.postman_collection.json
 ├── docs/
 │   ├── getting-started.md
@@ -406,8 +402,7 @@ AegisAI/
 │   ├── rag-module.md
 │   └── regulations.md
 ├── .github/
-│   ├── workflows/ci.yml             ← backend tests + frontend lint/build
-│   └── workflows/guard-scan.yml     ← prompt injection CI scan (implemented)
+│   └── workflows/ci.yml             ← backend tests + frontend lint/build
 └── docker-compose.yml
 ```
 

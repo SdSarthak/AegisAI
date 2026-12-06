@@ -356,18 +356,6 @@ Import `postman/AegisAI.postman_collection.json` into Postman. Set the `base_url
 
 ---
 
-## Scanning .prompts/ files in CI
-
-AegisAI ships a GitHub Action (`.github/workflows/guard-scan.yml`) that automatically scans `.prompts/` files on every PR. Add your prompt files to a `.prompts/` directory and the action will call the Guard API and fail if any prompt is classified as malicious.
-
-Run the scan locally:
-
-```bash
-python scripts/scan_prompts.py --dir .prompts/ --api http://localhost:8000
-```
-
----
-
 ## Running tests
 
 ```bash
