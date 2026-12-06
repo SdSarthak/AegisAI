@@ -24,6 +24,10 @@ interface DocumentEditorProps {
    * resolves to false when that save fails.
    */
   actions?: ReactNode | ((flush: () => Promise<boolean>) => ReactNode)
+  /** Show the text without letting it change, such as for an archived document */
+  readOnly?: boolean
+  /** A line under the toolbar, such as why the document is read-only */
+  notice?: ReactNode
 }
 
 const token = (name: string, alpha = 1) => `rgb(var(--${name}) / ${alpha})`
@@ -97,6 +101,8 @@ export default function DocumentEditor({
   title,
   subtitle,
   actions,
+  readOnly = false,
+  notice,
 }: DocumentEditorProps) {
   const [content, setContent] = useState(initialContent)
   const [showPreview, setShowPreview] = useState(false)
@@ -204,15 +210,17 @@ export default function DocumentEditor({
             isSaving && <span className="meta">Saving…</span>
           )}
           {typeof actions === 'function' ? actions(flush) : actions}
-          <button
-            type="button"
-            onClick={() => handleSave()}
-            disabled={isSaving}
-            className="btn-primary btn-sm"
-          >
-            <Save className="h-4 w-4" aria-hidden="true" />
-            Save
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => handleSave()}
+              disabled={isSaving}
+              className="btn-primary btn-sm"
+            >
+              <Save className="h-4 w-4" aria-hidden="true" />
+              Save
+            </button>
+          )}
           {onClose && (
             <button
               type="button"
@@ -226,6 +234,12 @@ export default function DocumentEditor({
           )}
         </div>
       </div>
+
+      {notice && (
+        <div role="status" className="border-b border-line bg-surface-2 px-4 py-2.5 text-sm text-ink sm:px-5">
+          {notice}
+        </div>
+      )}
 
       {/* Editor / Preview area */}
       <div className="min-h-0 flex-1 overflow-auto">
@@ -244,6 +258,8 @@ export default function DocumentEditor({
               height="100%"
               theme={EDITOR_THEME}
               extensions={EDITOR_EXTENSIONS}
+              editable={!readOnly}
+              readOnly={readOnly}
               onChange={(value) => setContent(value)}
               className="h-full"
             />

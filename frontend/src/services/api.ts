@@ -520,8 +520,25 @@ export const documentsApi = {
   generate: async (request: {
     document_type: string
     ai_system_id: number
-  }) => {
-    const { data } = await api.post('/documents/generate', request)
+  }): Promise<GeneratedDocument> => {
+    const { data } = await api.post<GeneratedDocument>('/documents/generate', request)
+    return data
+  },
+  /** Rename a document. Content edits go through `update`, which keeps versions. */
+  rename: async (id: number, title: string): Promise<ComplianceDocumentRecord> => {
+    const { data } = await api.patch<ComplianceDocumentRecord>(`/documents/${id}`, { title })
+    return data
+  },
+  /** Move a document through review; the server refuses moves the workflow doesn't allow. */
+  setStatus: async (id: number, status: string): Promise<ComplianceDocumentRecord> => {
+    const { data } = await api.patch<ComplianceDocumentRecord>(`/documents/${id}/status`, { status })
+    return data
+  },
+  /** Draft the document again with AI. The current text is kept as a version. */
+  regenerate: async (id: number, reason?: string): Promise<GeneratedDocument> => {
+    const { data } = await api.post<GeneratedDocument>(`/documents/${id}/regenerate`, {
+      reason: reason?.trim() || null,
+    })
     return data
   },
   update: async (id: number, data: { content: string }) => {
@@ -595,6 +612,13 @@ export interface ComplianceDocumentRecord {
   ai_system_id: number | null
   created_at: string
   updated_at: string
+  /** The content is a template, saved because AI drafting was unavailable */
+  is_template?: boolean
+}
+
+/** A generated or redrafted document, with why a template was saved instead of an AI draft. */
+export interface GeneratedDocument extends ComplianceDocumentRecord {
+  notice?: string | null
 }
 
 /** The token at the end of a share_url, which the app's own /shared/:token page reads. */
