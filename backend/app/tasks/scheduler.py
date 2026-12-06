@@ -8,6 +8,7 @@ import logging
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
@@ -19,29 +20,65 @@ logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler()
 
 
+CATCH_UP_AFTER = timedelta(hours=20)
+
+
+def upsert_daily_snapshot(db: Session, system: AISystem, now: datetime | None = None):
+    """Write today's (UTC) snapshot for a system, updating it if one exists.
+
+    Skips systems without a score. The caller commits.
+    """
+    if system.compliance_score is None or system.id is None:
+        return None
+    now = now or datetime.utcnow()
+    day_start = datetime(now.year, now.month, now.day)
+    snapshot = (
+        db.query(ComplianceSnapshot)
+        .filter(
+            ComplianceSnapshot.ai_system_id == system.id,
+            ComplianceSnapshot.snapshotted_at >= day_start,
+            ComplianceSnapshot.snapshotted_at < day_start + timedelta(days=1),
+        )
+        .order_by(ComplianceSnapshot.snapshotted_at.desc())
+        .first()
+    )
+    if snapshot is None:
+        snapshot = ComplianceSnapshot(ai_system_id=system.id)
+        db.add(snapshot)
+    snapshot.compliance_score = int(round(system.compliance_score))
+    snapshot.compliance_status = (
+        system.compliance_status.value if system.compliance_status else "not_started"
+    )
+    snapshot.risk_level = system.risk_level.value if system.risk_level else None
+    snapshot.snapshotted_at = now
+    # Sessions don't autoflush, so flush for a second call today to find this row.
+    db.flush()
+    return snapshot
+
+
+def backfill_scores(db: Session) -> int:
+    """Score classified systems that have none yet. The caller commits."""
+    from app.modules.compliance.progress import refresh_compliance
+
+    systems = (
+        db.query(AISystem)
+        .filter(AISystem.risk_level.isnot(None), AISystem.compliance_score.is_(None))
+        .all()
+    )
+    for system in systems:
+        refresh_compliance(db, system, notify=False)
+    return len(systems)
+
+
 def snapshot_compliance_scores():
     """Daily snapshot of compliance scores for historical trend analysis."""
     db: Session = SessionLocal()
     try:
-        systems = db.query(AISystem).all()
+        backfill_scores(db)
+        systems = db.query(AISystem).filter(AISystem.compliance_score.isnot(None)).all()
+        now = datetime.utcnow()
         for system in systems:
-            if system.compliance_score is None:
-                continue
-            snapshot = ComplianceSnapshot(
-                ai_system_id=system.id,
-                compliance_score=system.compliance_score,
-                compliance_status=(
-                    system.compliance_status.value
-                    if system.compliance_status
-                    else "not_started"
-                ),
-                risk_level=(
-                    system.risk_level.value
-                    if system.risk_level
-                    else None
-                ),
-            )
-            db.add(snapshot)
+            upsert_daily_snapshot(db, system, now)
         db.commit()
         logger.info("Compliance snapshot created for %d systems", len(systems))
     except Exception:
@@ -49,6 +86,33 @@ def snapshot_compliance_scores():
         logger.exception("Failed to create compliance snapshot")
     finally:
         db.close()
+
+
+def catch_up_missed_jobs() -> bool:
+    """Run the daily jobs if the server slept through them; returns whether they ran.
+
+    Free hosts sleep when idle, so the 02:00 and 08:00 cron jobs often never fire.
+    Scores missing for classified systems are filled in either way.
+    """
+    db: Session = SessionLocal()
+    try:
+        filled = backfill_scores(db)
+        db.commit()
+        if filled:
+            logger.info("Filled in compliance scores for %d systems", filled)
+        last = db.query(func.max(ComplianceSnapshot.snapshotted_at)).scalar()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to check for missed compliance jobs")
+        return False
+    finally:
+        db.close()
+
+    if last is not None and datetime.utcnow() - last < CATCH_UP_AFTER:
+        return False
+    snapshot_compliance_scores()
+    send_reassessment_reminders()
+    return True
 
 
 def send_reassessment_reminders():

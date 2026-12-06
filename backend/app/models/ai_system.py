@@ -44,6 +44,8 @@ class AISystem(Base):
     compliance_score = Column(Float, nullable=True, default=None)  # 0.0–100.0, null until classification runs
     # Questionnaire responses (JSON)
     questionnaire_responses = Column(JSON, default=dict)
+    # Checklist ticks for the current risk tier: {item_id: done}
+    checklist_progress = Column(JSON, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow)

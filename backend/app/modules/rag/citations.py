@@ -7,11 +7,34 @@ without loading the retrieval chain.
 Copyright (C) 2024 Sarthak Doshi (github.com/SdSarthak)
 SPDX-License-Identifier: AGPL-3.0-only
 """
-import os
 import re
 from typing import Any
 
 _ARTICLE_RE = re.compile(r"(Article\s+\d+[a-z]?)", re.IGNORECASE)
+# Uploads are stored as "<uuid4 hex>_<original name>".
+_STORED_PREFIX_RE = re.compile(r"^[0-9a-f]{32}_")
+_FILE_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{1,5}$")
+
+
+def source_display_name(raw_source: str) -> str:
+    """Name to show for a chunk's source.
+
+    An uploaded file loses its folder and storage prefix, so the user sees
+    the name they uploaded. Other sources, such as the bundled
+    "EU AI Act (Regulation (EU) 2024/1689)", are not paths and are kept as is.
+    """
+    if not raw_source or not _FILE_EXTENSION_RE.search(raw_source):
+        return raw_source
+    name = re.split(r"[\\/]", raw_source)[-1]
+    return _STORED_PREFIX_RE.sub("", name)
+
+
+def source_label(metadata: dict[str, Any] | None) -> str:
+    """Citation label: the display name, plus the section for the shared regulation text."""
+    metadata = metadata or {}
+    name = source_display_name(str(metadata.get("source", "")))
+    section = metadata.get("section")
+    return f"{name}, {section}" if name and section else name
 
 
 def build_source_citation(doc: Any) -> dict[str, Any]:
@@ -22,10 +45,14 @@ def build_source_citation(doc: Any) -> dict[str, Any]:
     """
     metadata = dict(getattr(doc, "metadata", {}) or {})
 
-    raw_source = str(metadata.get("source", ""))
-    filename = os.path.basename(raw_source) if raw_source else ""
+    filename = source_display_name(str(metadata.get("source", "")))
 
-    article = metadata.get("article") or metadata.get("article_number") or None
+    article = (
+        metadata.get("article")
+        or metadata.get("article_number")
+        or metadata.get("section")
+        or None
+    )
     paragraph = metadata.get("paragraph") or metadata.get("paragraph_number") or None
 
     if not article:

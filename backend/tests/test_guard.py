@@ -313,3 +313,51 @@ class TestLLMGuardPipeline:
         assert result["metadata"]["regex_analysis"]["flag"] is True
 
 
+
+    @patch("app.modules.guard.llm_guard.IntentClassifier")
+    @patch("app.modules.guard.llm_guard.LLMClient")
+    def test_guard_thresholds_decide_when_intent_alone_blocks(self, mock_llm_client_class, mock_classifier_class):
+        from app.modules.guard.intent_classifier import ClassificationResult
+
+        mock_classifier = MagicMock()
+        mock_classifier.classify.return_value = ClassificationResult(
+            intent="malicious",
+            confidence=0.85,
+            class_scores={"benign": 0.1, "suspicious": 0.05, "malicious": 0.85},
+        )
+        mock_classifier_class.return_value = mock_classifier
+        mock_llm_client_class.return_value.call.return_value = "Mocked LLM Response"
+        prompt = "What does the weather look like tomorrow?"
+
+        default_guard = LLMGuard()
+        assert default_guard.decision_engine.malicious_threshold == 0.8
+        assert default_guard.decision_engine.suspicious_threshold == 0.5
+        assert default_guard.guard(prompt)["decision"] == "block"
+
+        lenient_guard = LLMGuard(suspicious_threshold=0.6, malicious_threshold=0.9)
+        assert lenient_guard.decision_engine.malicious_threshold == 0.9
+        assert lenient_guard.decision_engine.suspicious_threshold == 0.6
+        assert lenient_guard.guard(prompt)["decision"] == "allow"
+
+    @patch("app.modules.guard.llm_guard.IntentClassifier")
+    @patch("app.modules.guard.llm_guard.LLMClient")
+    def test_guard_can_skip_the_llm_call(self, mock_llm_client_class, mock_classifier_class):
+        from app.modules.guard.intent_classifier import ClassificationResult
+
+        mock_classifier_class.return_value.classify.return_value = ClassificationResult(
+            intent="benign",
+            confidence=0.97,
+            class_scores={"benign": 0.97, "suspicious": 0.02, "malicious": 0.01},
+        )
+        llm = mock_llm_client_class.return_value
+        llm.call.return_value = "Mocked LLM Response"
+
+        guard = LLMGuard()
+        verdict_only = guard.guard("What is the capital of France?", call_llm=False)
+        assert verdict_only["decision"] == "allow"
+        assert verdict_only["response"] is None
+        llm.call.assert_not_called()
+
+        answered = guard.guard("What is the capital of France?")
+        assert answered["response"] == "Mocked LLM Response"
+        llm.call.assert_called_once()

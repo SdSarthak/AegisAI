@@ -113,7 +113,7 @@ export default function ComplianceRiskChart({ data }: Props) {
                     const row = payload?.[0]?.payload as Row | undefined;
                     if (!active || !row) return null;
                     return (
-                      <div className="rounded-md border border-line bg-surface px-3 py-2 text-[13px] text-ink">
+                      <div className="rounded-md border border-line bg-surface px-3 py-2 text-[0.8125rem] text-ink">
                         <p className="font-medium">{row.label}</p>
                         <p className="text-muted">
                           {row.value} {row.value === 1 ? "system" : "systems"},{" "}

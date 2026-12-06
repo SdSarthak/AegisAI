@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import axios from 'axios'
-import { authApi } from '../services/api'
+import { authApi, getApiErrorMessage } from '../services/api'
 import clsx from 'clsx'
 import { AlertCircle, Check, Circle } from 'lucide-react'
 import AuthShell from '../components/AuthShell'
+import OAuthButtons from '../components/OAuthButtons'
 
 interface ValidationError {
   field: string
@@ -115,7 +116,7 @@ export default function Register() {
           if (typeof detail === 'object' && detail.field && detail.message) {
             setErrors([{ field: detail.field, message: detail.message }])
           } else {
-            setErrors([{ field: 'general', message: String(detail) }])
+            setErrors([{ field: 'general', message: getApiErrorMessage(err) }])
           }
         } else if (err.code === 'ERR_NETWORK') {
           setErrors([
@@ -180,13 +181,15 @@ export default function Register() {
 
   return (
     <AuthShell>
-      <h1 className="display text-[26px] leading-tight">Create your account</h1>
+      <h1 className="display text-[1.625rem] leading-tight">Create your account</h1>
       <p className="mt-1.5 text-muted">
         Already have one?{' '}
         <Link to="/login" className="link">
           Sign in
         </Link>
       </p>
+
+      <OAuthButtons />
 
       <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
         {generalError && (
@@ -221,7 +224,7 @@ export default function Register() {
               onClick={() => setShowPassword(!showPassword)}
               aria-pressed={showPassword}
               aria-controls="password"
-              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-ink"
+              className="absolute right-1.5 top-1.5 h-7 rounded px-2 text-[0.8125rem] font-medium text-muted hover:bg-surface-2 hover:text-ink"
             >
               {showPassword ? 'Hide' : 'Show'}
             </button>
@@ -249,7 +252,7 @@ export default function Register() {
 
 function PasswordRequirement({ met, text }: { met: boolean; text: string }) {
   return (
-    <li className={clsx('flex items-center gap-2 text-[13px]', met ? 'text-ok' : 'text-muted')}>
+    <li className={clsx('flex items-center gap-2 text-[0.8125rem]', met ? 'text-ok' : 'text-muted')}>
       {met ? (
         <Check className="h-3.5 w-3.5 flex-none" aria-hidden="true" />
       ) : (

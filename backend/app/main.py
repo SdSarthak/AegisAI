@@ -5,6 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 """
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, Any
@@ -28,7 +29,12 @@ from app.middleware.csrf import CSRFMiddleware
 from app.core.telemetry import setup_telemetry
 from app.api.v1 import api_router, badge
 from app.plugins.regulation_loader import init_registry
-from app.tasks.scheduler import scheduler, snapshot_compliance_scores, send_reassessment_reminders
+from app.tasks.scheduler import (
+    scheduler,
+    snapshot_compliance_scores,
+    send_reassessment_reminders,
+    catch_up_missed_jobs,
+)
 import app.models  # ensure all ORM models are imported so tables are created
 
 # -------------------------------------------------------------------
@@ -99,6 +105,12 @@ async def lifespan(app: FastAPI):
     )
     scheduler.start()
     logger.info("Compliance scheduler started")
+
+    # The free host sleeps through the cron times, so catch up on wake-up in a
+    # background thread rather than delaying startup. An in-memory database
+    # (tests) starts empty, so there is nothing to catch up on.
+    if ":memory:" not in settings.DATABASE_URL:
+        threading.Thread(target=catch_up_missed_jobs, name="compliance-catch-up", daemon=True).start()
 
     yield  # Control is passed to FastAPI and the application runs
 

@@ -69,6 +69,70 @@ def test_register_duplicate_email(client):
     assert "already registered" in detail["message"]
 
 
+
+def test_email_is_saved_lowercase_and_login_ignores_case(client):
+    """Phone keyboards capitalise the first letter; signing in must still work."""
+    response = client.post(
+        "/api/v1/auth/register",
+        json={"email": " Mixed.Case@Example.COM ", "password": VALID_TEST_PASSWORD},
+    )
+    assert response.status_code == 201
+    assert response.json()["email"] == "mixed.case@example.com"
+
+    for username in (
+        "Mixed.Case@Example.COM",
+        "mixed.case@example.com",
+        " MIXED.CASE@EXAMPLE.COM ",
+    ):
+        response = client.post(
+            "/api/v1/auth/login",
+            data={"username": username, "password": VALID_TEST_PASSWORD},
+        )
+        assert response.status_code == 200, username
+
+
+def test_register_rejects_email_differing_only_in_case(client):
+    """One person must not end up with two accounts."""
+    first = client.post(
+        "/api/v1/auth/register",
+        json={"email": "Dup.Case@example.com", "password": VALID_TEST_PASSWORD},
+    )
+    assert first.status_code == 201
+    second = client.post(
+        "/api/v1/auth/register",
+        json={"email": "dup.case@EXAMPLE.com", "password": VALID_TEST_PASSWORD},
+    )
+    assert second.status_code == 400
+    assert "already registered" in second.json()["detail"]["message"]
+
+
+def test_login_works_for_account_saved_with_uppercase_email(client):
+    """Accounts saved before emails were normalised keep working."""
+    from app.core.database import get_db
+    from app.core.security import get_password_hash
+    from app.models.user import User
+
+    db = next(app.dependency_overrides[get_db]())
+    db.add(
+        User(
+            email="Legacy.User@Example.com",
+            hashed_password=get_password_hash(VALID_TEST_PASSWORD),
+        )
+    )
+    db.commit()
+
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": "legacy.user@example.com", "password": VALID_TEST_PASSWORD},
+    )
+    assert response.status_code == 200
+
+    duplicate = client.post(
+        "/api/v1/auth/register",
+        json={"email": "legacy.user@example.com", "password": VALID_TEST_PASSWORD},
+    )
+    assert duplicate.status_code == 400
+
 def test_login_success(client):
     """Test successful login after registration."""
     register_data = {

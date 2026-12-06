@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional, TYPE_CHECKING
+from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
+import hashlib
+import hmac
 import re
 
 from jose import ExpiredSignatureError, JWTError, jwt
@@ -45,6 +47,16 @@ def validate_password_strength(password: str) -> str:
     return password
 
 
+def normalize_email(email: str) -> str:
+    """Canonical form of an email address: no surrounding spaces, lowercase.
+
+    Accounts are stored and looked up in this form, so signing in works
+    however the address is capitalised (phone keyboards often capitalise
+    the first letter).
+    """
+    return email.strip().lower()
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a plain password against its hashed version."""
     if len(plain_password.encode("utf-8")) > 72:
@@ -84,6 +96,63 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None, t
     return encoded_jwt
 
 
+PASSWORD_RESET_PURPOSE = "password_reset"
+
+
+def _password_reset_key() -> str:
+    # A key of its own, so a reset token can never pass as an access token.
+    return f"{settings.SECRET_KEY}:{PASSWORD_RESET_PURPOSE}"
+
+
+def password_fingerprint(hashed_password: Optional[str]) -> str:
+    """Short keyed digest of the stored password hash.
+
+    A reset token carries it, so the token stops working once the password
+    changes (single use) without storing anything server-side.
+    """
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        (hashed_password or "").encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def create_password_reset_token(user_id: int, hashed_password: Optional[str]) -> str:
+    """Signed, short-lived token for one password reset."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": PASSWORD_RESET_PURPOSE,
+        "uid": str(user_id),
+        "pwd": password_fingerprint(hashed_password),
+        "iat": int(now.timestamp()),
+        "exp": now + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES),
+    }
+    return jwt.encode(payload, _password_reset_key(), algorithm=settings.ALGORITHM)
+
+
+def read_password_reset_token(token: str) -> Optional[Tuple[int, str]]:
+    """Return (user_id, password fingerprint), or None if the token is invalid or expired."""
+    try:
+        payload = jwt.decode(
+            token,
+            _password_reset_key(),
+            algorithms=[settings.ALGORITHM],
+            options={"require_exp": True},
+        )
+    except JWTError:
+        return None
+    if payload.get("purpose") != PASSWORD_RESET_PURPOSE:
+        return None
+    fingerprint = payload.get("pwd")
+    try:
+        user_id = int(payload.get("uid"))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(fingerprint, str):
+        return None
+    return user_id, fingerprint
+
+
 def decode_token(token: str) -> Dict[str, Any]:
     """Decode and strictly validate a JWT token payload."""
     try:
@@ -105,6 +174,9 @@ def decode_token(token: str) -> Dict[str, Any]:
         # Validate required claims
         sub = payload.get("sub")
         if not sub or not isinstance(sub, str):
+            raise _get_credentials_exception()
+        # Special-purpose tokens (password reset) never sign anyone in.
+        if payload.get("purpose"):
             raise _get_credentials_exception()
 
         # Validate optional timing claims format if present

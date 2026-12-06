@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, status, UploadFile, File, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import asc, desc
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from typing import List, Optional
+from typing import Dict, List, Optional
 import csv
 import io
 
@@ -26,10 +26,15 @@ from app.schemas.ai_system import (
 )
 from app.schemas.audit_log import AISystemAuditLogResponse
 from app.schemas.pagination import PaginatedResponse
-from app.modules.compliance.eu_ai_act import evaluate_compliance
+from app.modules.compliance.eu_ai_act import checklist_for, evaluate_compliance
+from app.modules.compliance.progress import refresh_compliance
+from app.tasks.scheduler import upsert_daily_snapshot
 from app.schemas.compliance import ComplianceGapResponse, ComplianceRequirementItem
 
 router = APIRouter()
+
+# Column sizes, the same limits AISystemCreate applies to the API.
+IMPORT_FIELD_LIMITS = {"name": 255, "description": 5000, "version": 50, "use_case": 255, "sector": 255}
 
 
 def _read_upload_file(file: UploadFile, max_bytes: int) -> str:
@@ -92,6 +97,21 @@ def _process_import_rows(
         name = row.get("name", "").strip()
         if not name:
             errors.append({"row": row_num, "error": "name is required"})
+            continue
+
+        too_long = next(
+            (
+                field
+                for field, limit in IMPORT_FIELD_LIMITS.items()
+                if len((row.get(field) or "").strip()) > limit
+            ),
+            None,
+        )
+        if too_long:
+            errors.append({
+                "row": row_num,
+                "error": f"{too_long} is longer than {IMPORT_FIELD_LIMITS[too_long]} characters",
+            })
             continue
 
         # Check for duplicates within the same uploaded CSV first
@@ -449,14 +469,17 @@ def clone_ai_system(
             detail="AI system not found"
         )
 
-    base_name = f"{original.name} (copy)"
-    candidate = base_name
+    def copy_name(suffix: str) -> str:
+        # Shorten the original so the suffix still fits the name column.
+        return f"{original.name[:IMPORT_FIELD_LIMITS['name'] - len(suffix)]}{suffix}"
+
+    candidate = copy_name(" (copy)")
     counter = 2
     while db.query(AISystem).filter(
         AISystem.owner_id == current_user.id,
         AISystem.name == candidate,
     ).first():
-        candidate = f"{original.name} (copy {counter})"
+        candidate = copy_name(f" (copy {counter})")
         counter += 1
 
     cloned = AISystem(
@@ -554,8 +577,48 @@ def update_ai_system_status(
             detail="AI system not found",
         )
 
+    status_changed = system.compliance_status != payload.compliance_status
     system.compliance_status = payload.compliance_status
     system._changed_by_id = current_user.id
+    if status_changed:
+        upsert_daily_snapshot(db, system)
+    db.commit()
+    db.refresh(system)
+    return system
+
+
+@router.put("/{system_id}/checklist", response_model=AISystemResponse)
+def update_checklist(
+    system_id: int,
+    payload: Dict[str, bool] = Body(..., examples=[{"risk_management": True}]),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Tick or untick checklist items ({item_id: done}); recalculates the score and status."""
+    system = db.query(AISystem).filter(
+        AISystem.id == system_id,
+        AISystem.owner_id == current_user.id,
+    ).first()
+    if not system:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AI system not found")
+    if system.risk_level is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Assess the system before ticking its checklist",
+        )
+
+    valid = {item.id for item in checklist_for(system.risk_level.value)}
+    unknown = sorted(set(payload) - valid)
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown checklist items for this risk level: {', '.join(unknown[:10])}",
+        )
+
+    # A new dict so the JSON column registers the change.
+    system.checklist_progress = {**(system.checklist_progress or {}), **payload}
+    system._changed_by_id = current_user.id
+    refresh_compliance(db, system)
     db.commit()
     db.refresh(system)
     return system

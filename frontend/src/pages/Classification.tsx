@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router-dom'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
-import { aiSystemsApi, classificationApi } from '../services/api'
+import { aiSystemsApi, classificationApi, saveChecklist } from '../services/api'
 import { recordRecentlyViewed } from '../utils/recentlyViewed'
+import { notify } from '../utils/toast'
 import { RISK, riskMeta, type RiskLevel } from '../utils/risk'
 import ComplianceChecklist, { type ChecklistItem } from '../components/ComplianceChecklist'
 import CopyButton from '../components/CopyButton'
+import ClassificationExtras from '../components/ClassificationExtras'
 import { ErrorState, PageHeader, ProgressBar, Stamp, type Crumb } from '../components/ui'
 
 interface ClassificationResult {
@@ -16,6 +18,10 @@ interface ClassificationResult {
   reasons: string[]
   requirements: string[]
   next_steps: string[]
+  /** The tier's checklist; ticks on it set the compliance score. */
+  checklist?: ChecklistItem[]
+  /** Saved ticks, when the result belongs to a system. */
+  checklist_progress?: Record<string, boolean> | null
 }
 
 function buildClassificationReport(result: ClassificationResult): string {
@@ -246,6 +252,58 @@ const STEPS: Step[] = [
   },
 ]
 
+/** In-progress answers are kept per system, so an expired session doesn't lose them. */
+const draftKey = (systemId?: string) => `aegis:assessment-draft:${systemId ?? 'new'}`
+
+interface Draft {
+  answers: Answers
+  noneChosen: Record<string, boolean>
+  step: number
+}
+
+/** Known answers only, each of the right type; anything else stays blank. */
+function pickAnswers(saved: unknown): Answers {
+  const next = { ...INITIAL_ANSWERS }
+  if (!saved || typeof saved !== 'object') return next
+  const source = saved as Record<string, unknown>
+  const target: Record<string, unknown> = next
+  for (const key of Object.keys(INITIAL_ANSWERS)) {
+    if (typeof source[key] === typeof target[key]) target[key] = source[key]
+  }
+  return next
+}
+
+/** Saved answers were explicit, so a step with nothing ticked was "None of these". */
+function noneChosenFor(answers: Answers): Record<string, boolean> {
+  const none: Record<string, boolean> = {}
+  for (const s of STEPS) {
+    if (s.kind === 'many' && !s.options.some((option) => answers[option.field])) none[s.id] = true
+  }
+  return none
+}
+
+function readDraft(systemId?: string): Draft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(systemId))
+    if (!raw) return null
+    const draft = JSON.parse(raw) as Partial<Draft> | null
+    if (!draft || typeof draft !== 'object' || !draft.answers) return null
+    const step = typeof draft.step === 'number' && draft.step >= 0 && draft.step < STEPS.length ? draft.step : 0
+    const noneChosen = draft.noneChosen && typeof draft.noneChosen === 'object' ? draft.noneChosen : {}
+    return { answers: pickAnswers(draft.answers), noneChosen, step }
+  } catch {
+    return null
+  }
+}
+
+function clearDraft(systemId?: string) {
+  try {
+    localStorage.removeItem(draftKey(systemId))
+  } catch {
+    // Storage can be blocked; the draft is only a convenience.
+  }
+}
+
 interface Obligation {
   text: string
   article?: string
@@ -318,11 +376,17 @@ function toChecklistItems(lines: string[], required: boolean): ChecklistItem[] {
 
 export default function Classification() {
   const { systemId } = useParams()
-  const [step, setStep] = useState(0)
+  const queryClient = useQueryClient()
+  // Answers in progress from an earlier visit win over the saved ones.
+  const [draft] = useState(() => readDraft(systemId))
+  const [step, setStep] = useState(draft?.step ?? 0)
   const [result, setResult] = useState<ClassificationResult | null>(null)
-  const [formData, setFormData] = useState<Answers>(INITIAL_ANSWERS)
+  const [formData, setFormData] = useState<Answers>(draft?.answers ?? INITIAL_ANSWERS)
   // Steps where the person chose "None of these". Interface only: never sent.
-  const [noneChosen, setNoneChosen] = useState<Record<string, boolean>>({})
+  const [noneChosen, setNoneChosen] = useState<Record<string, boolean>>(draft?.noneChosen ?? {})
+  const [ticks, setTicks] = useState<Record<string, boolean>>({})
+  const edited = useRef(false)
+  const prefilled = useRef(Boolean(draft))
   const [showError, setShowError] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const fieldsetRef = useRef<HTMLFieldSetElement>(null)
@@ -347,6 +411,27 @@ export default function Classification() {
     }
   }, [system])
 
+  // Reassessing: start from the system's saved answers.
+  useEffect(() => {
+    if (!system || prefilled.current || edited.current) return
+    prefilled.current = true
+    const saved = system.questionnaire_responses
+    if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) {
+      const answers = pickAnswers(saved)
+      setFormData(answers)
+      setNoneChosen(noneChosenFor(answers))
+    }
+  }, [system])
+
+  useEffect(() => {
+    if (!edited.current) return
+    try {
+      localStorage.setItem(draftKey(systemId), JSON.stringify({ answers: formData, noneChosen, step }))
+    } catch {
+      // Storage can be full or blocked; the draft is only a convenience.
+    }
+  }, [formData, noneChosen, step, systemId])
+
   const classifyMutation = useMutation({
     mutationFn: () => {
       if (systemId) {
@@ -355,8 +440,16 @@ export default function Classification() {
       return classificationApi.classify(formData)
     },
     onSuccess: (data) => {
+      const res = data as ClassificationResult
       focusHeading.current = true
-      setResult(data)
+      setTicks(res.checklist_progress ?? {})
+      setResult(res)
+      edited.current = false
+      clearDraft(systemId)
+      if (systemId) {
+        queryClient.invalidateQueries({ queryKey: ['ai-systems'] })
+        queryClient.invalidateQueries({ queryKey: ['ai-system', systemId] })
+      }
     },
     onError: () => {
       setResult(null)
@@ -406,12 +499,27 @@ export default function Classification() {
     classifyMutation.mutate()
   }
 
+  // Saved straight away; a failed save puts the tick back.
+  const toggleTick = (id: string, done: boolean) => {
+    const before = ticks[id] === true
+    setTicks((prev) => ({ ...prev, [id]: done }))
+    if (!systemId || !result?.checklist?.length) return
+    saveChecklist(parseInt(systemId), { [id]: done })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['ai-systems'] }))
+      .catch(() => {
+        setTicks((prev) => ({ ...prev, [id]: before }))
+        notify.error('Couldn’t save that change to the checklist. Try again.')
+      })
+  }
+
   const pickOne = (s: PickOneStep, value: string) => {
+    edited.current = true
     setFormData((prev) => ({ ...prev, [s.field]: value }))
     setShowError(false)
   }
 
   const toggleField = (s: PickManyStep, field: YesNoField, value: boolean) => {
+    edited.current = true
     setFormData((prev) => ({ ...prev, [field]: value }))
     if (value) {
       setNoneChosen((prev) => ({ ...prev, [s.id]: false }))
@@ -420,6 +528,7 @@ export default function Classification() {
   }
 
   const toggleNone = (s: PickManyStep, value: boolean) => {
+    edited.current = true
     if (value) {
       setFormData((prev) => {
         const next = { ...prev }
@@ -472,7 +581,7 @@ export default function Classification() {
             <h2
               ref={headingRef}
               tabIndex={-1}
-              className="text-[17px] font-semibold leading-snug text-ink focus:outline-none"
+              className="text-[1.0625rem] font-semibold leading-snug text-ink focus:outline-none"
             >
               {s.question}
             </h2>
@@ -521,7 +630,7 @@ export default function Classification() {
                           {option.help}
                         </span>
                         {option.note && (
-                          <span id={`${optionId}-note`} className="mt-1 block text-[13px] text-ink">
+                          <span id={`${optionId}-note`} className="mt-1 block text-[0.8125rem] text-ink">
                             {option.note}
                           </span>
                         )}
@@ -589,10 +698,9 @@ export default function Classification() {
     // The API's own requirements when it sends any, otherwise the tier's usual duties.
     // For a prohibited system the API sends a statement of the ban, which is not a task.
     const useApi = res.requirements.length > 0 && meta.level !== 'unacceptable'
-    const items = toChecklistItems(
-      useApi ? res.requirements : meta.duties,
-      meta.level !== 'minimal',
-    )
+    const items = res.checklist?.length
+      ? res.checklist
+      : toChecklistItems(useApi ? res.requirements : meta.duties, meta.level !== 'minimal')
     const hasReasons = Boolean(res.reasoning) || res.reasons.length > 0
 
     return (
@@ -605,7 +713,7 @@ export default function Classification() {
                 id="assessment-result"
                 ref={headingRef}
                 tabIndex={-1}
-                className="display mt-1 text-[26px] leading-tight focus:outline-none"
+                className="display mt-1 text-[1.625rem] leading-tight focus:outline-none"
               >
                 {meta.label}
               </h2>
@@ -634,7 +742,13 @@ export default function Classification() {
 
           <div className="mt-6">
             <h3 className="section-title mb-2">Your checklist</h3>
-            <ComplianceChecklist systemId={Number(systemId || 0)} riskLevel={meta.level} items={items} />
+            <ComplianceChecklist
+              systemId={Number(systemId || 0)}
+              riskLevel={meta.level}
+              items={items}
+              checked={ticks}
+              onToggle={toggleTick}
+            />
           </div>
 
           <p className="meta mt-5">A first read based on your answers, not legal advice.</p>
@@ -684,6 +798,7 @@ export default function Classification() {
         subtitle={result ? undefined : 'Plain questions, no legal jargon. You can change your answers later.'}
       />
       {result ? renderResult(result) : renderStep(current)}
+      {!result && <ClassificationExtras />}
     </div>
   )
 }

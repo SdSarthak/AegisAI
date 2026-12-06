@@ -7,9 +7,11 @@ import {
   FileText,
   ShieldCheck,
   MessageCircleQuestion,
+  Library,
   BarChart3,
   LogOut,
   Menu,
+  Settings,
   X,
   type LucideIcon,
 } from 'lucide-react'
@@ -43,6 +45,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
     items: [
       { name: 'Prompt guard', href: '/guard', icon: ShieldCheck },
       { name: 'Ask the regulation', href: '/rag-chat', icon: MessageCircleQuestion },
+      { name: 'Library', href: '/library', icon: Library },
     ],
   },
   { label: 'Report', items: [{ name: 'Analytics', href: '/analytics', icon: BarChart3 }] },
@@ -66,10 +69,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col gap-1 bg-sidebar px-3 py-4 text-sidebar-ink [&_:focus-visible]:outline-sidebar-accent">
       <Link to="/" onClick={onNavigate} className="mb-3 px-2.5 py-1 text-sidebar-ink">
-        <Logo markClassName="h-7 w-7 text-[15px] text-sidebar-accent" />
+        <Logo markClassName="h-7 w-7 text-[0.9375rem] text-sidebar-accent" />
       </Link>
 
-      <div className="mb-3 rounded-md border border-sidebar-ink/20 px-2.5 py-2 text-[13px]">
+      <div className="mb-3 rounded-md border border-sidebar-ink/20 px-2.5 py-2 text-[0.8125rem]">
         <p className="text-xs text-sidebar-muted">Workspace</p>
         <p className="truncate font-medium">{workspace}</p>
       </div>
@@ -88,13 +91,13 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
                   className={clsx(
-                    'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[14px] transition-colors',
+                    'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[0.875rem] transition-colors',
                     active
                       ? 'bg-sidebar-ink/15 font-medium text-sidebar-ink'
                       : 'text-sidebar-ink/85 hover:bg-sidebar-ink/10 hover:text-sidebar-ink',
                   )}
                 >
-                  <item.icon className="h-[18px] w-[18px] flex-none" strokeWidth={1.75} aria-hidden="true" />
+                  <item.icon className="h-[1.125rem] w-[1.125rem] flex-none" strokeWidth={1.75} aria-hidden="true" />
                   {item.name}
                 </NavLink>
               )
@@ -103,7 +106,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         ))}
       </nav>
 
-      <div className="mt-auto flex flex-col gap-3 px-2.5 pt-4 text-[13px]">
+      <div className="mt-auto flex flex-col gap-3 px-2.5 pt-4 text-[0.8125rem]">
         <BackendStatus variant="sidebar" />
         <p className="text-xs text-sidebar-muted">Open source · AGPL-3.0</p>
       </div>
@@ -153,6 +156,15 @@ function UserMenu() {
             {user?.email && user.full_name && <p className="meta truncate">{user.email}</p>}
           </div>
           <div className="my-1 border-t border-line" />
+          <Link
+            to="/settings"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-ink hover:bg-surface-2"
+          >
+            <Settings className="h-4 w-4 text-muted" aria-hidden="true" />
+            Settings
+          </Link>
           <button
             type="button"
             role="menuitem"
@@ -223,7 +235,7 @@ export default function Layout() {
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
             <Link to="/" className="text-ink lg:hidden">
-              <Logo markClassName="h-6 w-6 text-[13px] text-brand" />
+              <Logo markClassName="h-6 w-6 text-[0.8125rem] text-brand" />
             </Link>
             <div className="ml-auto flex items-center gap-1">
               <NotificationBell />

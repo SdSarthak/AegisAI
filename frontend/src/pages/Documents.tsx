@@ -1,25 +1,33 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Download,
+  FileDown,
+  FilePlus2,
   FileText,
   GitCompare,
+  Pencil,
   Plus,
+  RefreshCw,
   Search,
   SearchX,
+  Share2,
   Trash2,
 } from 'lucide-react'
 import clsx from 'clsx'
-import { aiSystemsApi, documentsApi } from '../services/api'
+import { aiSystemsApi, documentsApi, shareTokenFromUrl } from '../services/api'
 import DocumentEditor from '../components/DocumentEditor'
 import CopyButton from '../components/CopyButton'
-import { Badge, Empty, ErrorState, PageHeader, SkeletonRows } from '../components/ui'
-import { type Tone } from '../utils/risk'
-import { parseServerDate } from '../utils/date'
+import NativeDialog from '../components/Dialog'
+import { Badge, Empty, ErrorState, PageHeader, SkeletonRows, Spinner } from '../components/ui'
+import { DOC_STATUSES, DOC_TYPES, docStatus, docType, formatDate, statusMoves } from '../utils/documents'
+import { apiErrorMessage, blobErrorMessage } from '../utils/apiError'
+import { downloadBlob, safeFilename } from '../utils/download'
+import { notify } from '../utils/toast'
 
 interface ComplianceDocument {
   id: number
@@ -29,6 +37,9 @@ interface ComplianceDocument {
   content: string | null
   created_at: string
   ai_system_id: number | null
+  version?: string
+  /** The content is a template, saved because AI drafting was unavailable */
+  is_template?: boolean
 }
 
 interface AISystem {
@@ -36,53 +47,11 @@ interface AISystem {
   name: string
 }
 
-interface DocType {
-  value: string
-  label: string
-  /** The AI Act article the document answers */
-  article: string
-  /** The backend has a template for it, so it can be generated */
-  canGenerate: boolean
-}
-
-const DOC_TYPES: DocType[] = [
-  { value: 'technical_documentation', label: 'Technical documentation', article: 'Art. 11 and Annex IV', canGenerate: true },
-  { value: 'risk_assessment', label: 'Risk assessment report', article: 'Art. 9', canGenerate: true },
-  { value: 'data_governance', label: 'Data governance policy', article: 'Art. 10', canGenerate: true },
-  { value: 'human_oversight_plan', label: 'Human oversight plan', article: 'Art. 14', canGenerate: true },
-  { value: 'transparency_notice', label: 'Transparency notice', article: 'Art. 50', canGenerate: true },
-  { value: 'conformity_declaration', label: 'Declaration of conformity', article: 'Art. 47', canGenerate: true },
-  { value: 'incident_report', label: 'Incident report', article: 'Art. 73', canGenerate: false },
-]
-
 const GENERATABLE_TYPES = DOC_TYPES.filter((type) => type.canGenerate)
 
-const DOC_STATUSES: { value: string; label: string; tone: Tone }[] = [
-  { value: 'draft', label: 'Draft', tone: 'warn' },
-  { value: 'generated', label: 'Generated', tone: 'warn' },
-  { value: 'reviewed', label: 'Reviewed', tone: 'brand' },
-  { value: 'approved', label: 'Approved', tone: 'ok' },
-  { value: 'archived', label: 'Archived', tone: 'neutral' },
-]
-
-function humanize(value: string): string {
-  const words = value.replace(/_/g, ' ').trim()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
-function docType(value: string): { label: string; article: string | null } {
-  const match = DOC_TYPES.find((type) => type.value === value)
-  return match ? { label: match.label, article: match.article } : { label: humanize(value), article: null }
-}
-
-function docStatus(value: string): { label: string; tone: Tone } {
-  return DOC_STATUSES.find((status) => status.value === value) ?? { label: humanize(value), tone: 'neutral' }
-}
-
-function formatDate(value: string): string {
-  const date = parseServerDate(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+/** The document's own title, with its system when the title doesn't name it already. */
+function editorSubtitle(doc: ComplianceDocument, system: string | undefined): string {
+  return system && !doc.title.includes(system) ? `${doc.title} · ${system}` : doc.title
 }
 
 function downloadMarkdown(doc: ComplianceDocument) {
@@ -95,6 +64,423 @@ function downloadMarkdown(doc: ComplianceDocument) {
   a.href = url
   a.download = `${doc.title}.md`
   a.click()
+}
+
+/**
+ * The editor's toolbar: review status, rename, redraft, PDF and share. All
+ * of them work from the saved text, so they save typing still waiting for
+ * autosave first.
+ */
+function EditorActions({
+  doc,
+  flush,
+  onShare,
+  onRename,
+  onRedraft,
+  onUpdated,
+}: {
+  doc: ComplianceDocument
+  flush: () => Promise<boolean>
+  onShare: () => void
+  onRename: () => void
+  onRedraft: () => void
+  onUpdated: (doc: ComplianceDocument) => void
+}) {
+  const statusId = useId()
+  const [busy, setBusy] = useState<'pdf' | 'share' | 'status' | 'redraft' | null>(null)
+  const status = docStatus(doc.status)
+  const moves = statusMoves(doc.status)
+  const archived = doc.status === 'archived'
+
+  const moveTo = async (next: string) => {
+    setBusy('status')
+    try {
+      // Archiving makes the text read-only, so typing must be saved before the move
+      if (!(await flush())) {
+        notify.error('Your latest changes couldn’t be saved, so the status wasn’t changed. Try again.')
+        return
+      }
+      const updated = (await documentsApi.setStatus(doc.id, next)) as ComplianceDocument
+      onUpdated(updated)
+      notify.success(`Status set to ${docStatus(updated.status).label}`)
+    } catch (error) {
+      notify.error(apiErrorMessage(error, 'The status couldn’t be changed. Try again.'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const redraft = async () => {
+    setBusy('redraft')
+    const saved = await flush()
+    setBusy(null)
+    // The redraft keeps the saved text as a version, so it has to hold the latest typing
+    if (saved) onRedraft()
+    else notify.error('Your latest changes couldn’t be saved, so the document can’t be redrafted yet. Try again.')
+  }
+
+  const downloadPdf = async () => {
+    setBusy('pdf')
+    try {
+      if (!(await flush())) {
+        notify.error('Your latest changes couldn’t be saved, so the PDF wasn’t made. Try again.')
+        return
+      }
+      downloadBlob(await documentsApi.pdf(doc.id), safeFilename(doc.title, 'pdf'))
+    } catch (error) {
+      notify.error(await blobErrorMessage(error, 'The PDF couldn’t be made. Try again.'))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const share = async () => {
+    setBusy('share')
+    const saved = await flush()
+    setBusy(null)
+    if (saved) onShare()
+    else notify.error('Your latest changes couldn’t be saved, so there’s no link yet. Try again.')
+  }
+
+  return (
+    <>
+      <label htmlFor={statusId} className="sr-only">
+        Review status: {status.label}
+      </label>
+      <select
+        id={statusId}
+        // Always shows the current status; picking a move applies it
+        value=""
+        onChange={(event) => {
+          if (event.target.value) moveTo(event.target.value)
+        }}
+        disabled={busy !== null || moves.length === 0}
+        title="Review status"
+        className="field h-8 w-auto py-0 pl-2.5 pr-8 text-sm"
+      >
+        <option value="" disabled>
+          {busy === 'status' ? 'Saving…' : status.label}
+        </option>
+        {moves.map((move) => (
+          <option key={move.to} value={move.to}>
+            {move.label}
+          </option>
+        ))}
+      </select>
+      {!archived && (
+        <button
+          type="button"
+          onClick={onRename}
+          disabled={busy !== null}
+          aria-label={`Rename ${doc.title}`}
+          title="Rename"
+          className="btn-icon"
+        >
+          <Pencil className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
+      {!archived && doc.ai_system_id !== null && (
+        <button
+          type="button"
+          onClick={redraft}
+          disabled={busy !== null}
+          title="Draft this document again with AI, keeping the current text as a version"
+          className="btn-secondary btn-sm"
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">Redraft</span>
+        </button>
+      )}
+      <button type="button" onClick={downloadPdf} disabled={busy !== null} className="btn-secondary btn-sm">
+        <FileDown className="h-4 w-4" aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">{busy === 'pdf' ? 'Making PDF…' : 'PDF'}</span>
+      </button>
+      <button type="button" onClick={share} disabled={busy !== null} className="btn-secondary btn-sm">
+        <Share2 className="h-4 w-4" aria-hidden="true" />
+        <span className="sr-only sm:not-sr-only">Share</span>
+      </button>
+    </>
+  )
+}
+
+/** Change the document's title, which names its downloads and its share page. */
+function RenameDialog({
+  doc,
+  onRenamed,
+  onClose,
+}: {
+  doc: ComplianceDocument
+  onRenamed: (doc: ComplianceDocument) => void
+  onClose: () => void
+}) {
+  const fieldId = useId()
+  const [title, setTitle] = useState(doc.title)
+  const rename = useMutation({
+    mutationFn: () => documentsApi.rename(doc.id, title.trim()),
+    onSuccess: (updated) => {
+      onRenamed(updated as ComplianceDocument)
+      notify.success('Document renamed')
+      onClose()
+    },
+  })
+
+  return (
+    <NativeDialog title="Rename document" description="The title names its PDF and Markdown downloads and heads its share page." onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (title.trim() && title.trim() !== doc.title) rename.mutate()
+        }}
+        className="space-y-4"
+      >
+        <div>
+          <label htmlFor={fieldId} className="label">
+            Title
+          </label>
+          <input
+            id={fieldId}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={255}
+            required
+            autoFocus
+            className="field"
+          />
+        </div>
+        {rename.isError && (
+          <p role="alert" className="field-error">
+            {apiErrorMessage(rename.error, 'The document couldn’t be renamed. Try again.')}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-secondary">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!title.trim() || title.trim() === doc.title || rename.isPending}
+            className="btn-primary"
+          >
+            {rename.isPending ? 'Renaming…' : 'Rename'}
+          </button>
+        </div>
+      </form>
+    </NativeDialog>
+  )
+}
+
+/** Draft the document again with AI; the server keeps the current text as a version. */
+function RedraftDialog({
+  doc,
+  onRedrafted,
+  onClose,
+}: {
+  doc: ComplianceDocument
+  onRedrafted: (doc: ComplianceDocument) => void
+  onClose: () => void
+}) {
+  const fieldId = useId()
+  const [reason, setReason] = useState('')
+  const redraft = useMutation({
+    mutationFn: () => documentsApi.regenerate(doc.id, reason),
+    onSuccess: (updated) => {
+      onRedrafted(updated as ComplianceDocument)
+      notify.success(
+        `Redrafted as version ${updated.version}. The earlier text is under Compare versions in the list.`,
+      )
+      onClose()
+    },
+  })
+
+  return (
+    <NativeDialog
+      title="Redraft with AI"
+      description="AI drafting writes this document again from the system’s latest assessment. The current text is kept as a version, so you can compare it or copy from it."
+      onClose={redraft.isPending ? () => undefined : onClose}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          redraft.mutate()
+        }}
+        className="space-y-4"
+      >
+        <div>
+          <label htmlFor={fieldId} className="label">
+            Why <span className="font-normal text-muted">(optional)</span>
+          </label>
+          <input
+            id={fieldId}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+            placeholder="Such as: the system now screens video interviews"
+            className="field"
+          />
+          <p className="hint">Saved with the version this replaces, so the history says why it changed.</p>
+        </div>
+        {redraft.isError && (
+          <p role="alert" className="field-error">
+            {apiErrorMessage(redraft.error, 'The document couldn’t be redrafted. Try again later.')}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {redraft.isPending && <Spinner label="Drafting, which can take a minute" />}
+          <button type="button" onClick={onClose} disabled={redraft.isPending} className="btn-secondary">
+            Cancel
+          </button>
+          <button type="submit" disabled={redraft.isPending} className="btn-primary">
+            {redraft.isPending ? 'Redrafting…' : 'Redraft'}
+          </button>
+        </div>
+      </form>
+    </NativeDialog>
+  )
+}
+
+/** Makes a read-only link on open and shows it with a copy button. */
+function ShareDialog({ doc, onClose }: { doc: ComplianceDocument; onClose: () => void }) {
+  const fieldId = useId()
+  const share = useMutation({ mutationFn: () => documentsApi.share(doc.id) })
+  const { mutate } = share
+
+  useEffect(() => {
+    mutate()
+  }, [mutate])
+
+  const link = share.data ? `${window.location.origin}/shared/${shareTokenFromUrl(share.data.share_url)}` : ''
+
+  return (
+    <NativeDialog
+      title="Share a read-only copy"
+      description="Anyone with the link can read this document without signing in. They can’t change it."
+      onClose={onClose}
+    >
+      <div className="mt-5">
+        {share.isError ? (
+          <p role="alert" className="field-error">
+            {apiErrorMessage(share.error, 'The link couldn’t be made. Try again.')}
+          </p>
+        ) : !share.data ? (
+          <Spinner label="Making a link" />
+        ) : (
+          <>
+            <label htmlFor={fieldId} className="label">
+              Link
+            </label>
+            <div className="flex gap-2">
+              <input
+                id={fieldId}
+                readOnly
+                value={link}
+                onFocus={(e) => e.currentTarget.select()}
+                className="field min-w-0 font-mono text-xs"
+              />
+              <CopyButton text={link} label="Copy" successMessage="Link copied" />
+            </div>
+            <p className="hint">
+              It works for {share.data.expires_in_days} days. Make a new link to share it again after that.
+            </p>
+          </>
+        )}
+      </div>
+      <div className="mt-6 flex justify-end">
+        <button type="button" onClick={onClose} className="btn-secondary">
+          Done
+        </button>
+      </div>
+    </NativeDialog>
+  )
+}
+
+/** A document written by hand, for types with no template (such as incident reports). */
+function BlankDocumentForm({
+  systems,
+  onCreated,
+  onCancel,
+}: {
+  systems: AISystem[]
+  onCreated: (doc: ComplianceDocument) => void
+  onCancel: () => void
+}) {
+  const id = useId()
+  const [title, setTitle] = useState('')
+  const [type, setType] = useState('incident_report')
+  const [systemId, setSystemId] = useState('')
+  const create = useMutation({
+    mutationFn: () =>
+      documentsApi.create({
+        title: title.trim(),
+        document_type: type,
+        ai_system_id: systemId ? Number(systemId) : null,
+        content: '',
+      }),
+    onSuccess: (doc) => onCreated(doc as ComplianceDocument),
+  })
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (title.trim()) create.mutate()
+      }}
+      className="mt-5 space-y-4"
+    >
+      <div>
+        <label htmlFor={`${id}-title`} className="label">
+          Title
+        </label>
+        <input
+          id={`${id}-title`}
+          required
+          autoFocus
+          maxLength={255}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          className="field"
+          placeholder="For example, Incident on 4 December"
+        />
+      </div>
+      <div>
+        <label htmlFor={`${id}-type`} className="label">
+          Type
+        </label>
+        <select id={`${id}-type`} value={type} onChange={(e) => setType(e.target.value)} className="field">
+          {DOC_TYPES.map((docTypeOption) => (
+            <option key={docTypeOption.value} value={docTypeOption.value}>
+              {docTypeOption.label} ({docTypeOption.article})
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor={`${id}-system`} className="label">
+          AI system <span className="font-normal text-muted">(optional)</span>
+        </label>
+        <select id={`${id}-system`} value={systemId} onChange={(e) => setSystemId(e.target.value)} className="field">
+          <option value="">Not about one system</option>
+          {systems.map((system) => (
+            <option key={system.id} value={system.id}>
+              {system.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {create.isError && (
+        <p role="alert" className="field-error">
+          {apiErrorMessage(create.error, 'The document couldn’t be created. Try again.')}
+        </p>
+      )}
+      <div className="flex justify-end gap-2 pt-2">
+        <button type="button" onClick={onCancel} className="btn-secondary">
+          Cancel
+        </button>
+        <button type="submit" disabled={!title.trim() || create.isPending} className="btn-primary">
+          {create.isPending ? 'Creating…' : 'Create and open'}
+        </button>
+      </div>
+    </form>
+  )
 }
 
 /**
@@ -179,6 +565,11 @@ function DocumentRow({
         <p className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium text-ink">{type.label}</span>
           {type.article && <span className="meta">{type.article}</span>}
+          {doc.is_template && (
+            <span title="AI drafting was unavailable, so this is a template to fill in">
+              <Badge tone="warn">Template</Badge>
+            </span>
+          )}
         </p>
         <div className="meta mt-0.5 flex flex-wrap items-center gap-x-1.5">
           <span className="text-wrap-safe">{systemName ?? doc.title}</span>
@@ -255,17 +646,49 @@ function DocumentRow({
 
 export default function Documents() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  // /documents/:id opens that document in the editor, so it can be linked to
+  const { id: routeId } = useParams()
   const [showModal, setShowModal] = useState(false)
+  const [showBlank, setShowBlank] = useState(false)
   const [selectedSystem, setSelectedSystem] = useState<number | null>(null)
   const [selectedType, setSelectedType] = useState('technical_documentation')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterType, setFilterType] = useState('all')
   const [filterStatus, setFilterStatus] = useState('all')
-  const [editingDoc, setEditingDoc] = useState<ComplianceDocument | null>(null)
   const [documentToDelete, setDocumentToDelete] = useState<ComplianceDocument | null>(null)
+  const [documentToShare, setDocumentToShare] = useState<ComplianceDocument | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const [redrafting, setRedrafting] = useState(false)
+  // Bumped after a redraft, so the editor opens again with the new text
+  const [editorKey, setEditorKey] = useState(0)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [currentPage, setCurrentPage] = useState(1)
   const limit = 10
+
+  const openDocument = useQuery({
+    queryKey: ['document', routeId],
+    queryFn: () => documentsApi.get(Number(routeId)) as Promise<ComplianceDocument>,
+    enabled: Boolean(routeId),
+    // Always read the stored text: a cached copy can be older than the last save
+    refetchOnMount: 'always',
+  })
+  const editingDoc = routeId ? openDocument.data ?? null : null
+
+  // The types the backend can draft, with its own descriptions
+  const templates = useQuery({
+    queryKey: ['document-templates'],
+    queryFn: documentsApi.templates,
+    staleTime: Infinity,
+  })
+  const generateChoices = templates.data?.length
+    ? templates.data.map((template) => ({
+        value: template.type,
+        label: template.name,
+        description: template.description,
+        article: docType(template.type).article,
+      }))
+    : GENERATABLE_TYPES.map((type) => ({ ...type, description: '' }))
 
   const {
     data: documentsData,
@@ -309,9 +732,11 @@ export default function Documents() {
 
   const generateMutation = useMutation({
     mutationFn: documentsApi.generate,
-    onSuccess: () => {
+    onSuccess: (generated) => {
       queryClient.invalidateQueries({ queryKey: ['documents'] })
       setShowModal(false)
+      // Set when AI drafting was unavailable and a template was saved instead
+      if (generated.notice) notify.info(generated.notice)
     },
   })
 
@@ -336,8 +761,8 @@ export default function Documents() {
   }
 
   const closeEditor = () => {
-    setEditingDoc(null)
     setSaveError(null)
+    navigate('/documents')
   }
 
   const clearFilters = () => {
@@ -354,23 +779,34 @@ export default function Documents() {
     })
   }
 
-  const handleSaveDocument = async (content: string) => {
-    if (!editingDoc) return
-
-    try {
-      setSaveError(null)
-      await documentsApi.update(editingDoc.id, { content })
-      queryClient.invalidateQueries({ queryKey: ['documents'] })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to save document'
-      setSaveError(message)
+  // The editor has already saved by the time it calls this; refresh what shows the text
+  const handleSaveDocument = (content: string) => {
+    setSaveError(null)
+    if (editingDoc) {
+      queryClient.setQueryData(['document', routeId], { ...editingDoc, content })
     }
+    // An edit moves a reviewed or approved document back to draft: read the status again
+    queryClient.invalidateQueries({ queryKey: ['document', routeId] })
+    queryClient.invalidateQueries({ queryKey: ['documents'] })
+  }
+
+  // A status change, rename or redraft returns the document as the server now has it
+  const handleDocumentUpdated = (updated: ComplianceDocument) => {
+    queryClient.setQueryData(['document', String(updated.id)], updated)
+    queryClient.invalidateQueries({ queryKey: ['documents'] })
   }
 
   const generateButton = (
     <button type="button" onClick={openGenerate} disabled={systems.length === 0} className="btn-primary">
       <Plus className="h-4 w-4" aria-hidden="true" />
       Generate document
+    </button>
+  )
+
+  const blankButton = (
+    <button type="button" onClick={() => setShowBlank(true)} className="btn-secondary">
+      <FilePlus2 className="h-4 w-4" aria-hidden="true" />
+      Blank document
     </button>
   )
 
@@ -382,8 +818,31 @@ export default function Documents() {
       <PageHeader
         title="Documents"
         subtitle="AegisAI drafts these from your assessments. Review each one, then export it."
-        actions={generateButton}
+        actions={
+          <>
+            {blankButton}
+            {generateButton}
+          </>
+        }
       />
+
+      {routeId && openDocument.isLoading && (
+        <div className="mb-4">
+          <Spinner label="Opening the document" />
+        </div>
+      )}
+      {routeId && openDocument.isError && (
+        <div className="mb-5 space-y-2">
+          <ErrorState
+            title="That document couldn’t be opened"
+            message={apiErrorMessage(openDocument.error, 'It may have been deleted.')}
+            onRetry={() => openDocument.refetch()}
+          />
+          <Link to="/documents" className="link text-sm">
+            Back to all documents
+          </Link>
+        </div>
+      )}
 
       {!isLoading && !hasError && systems.length === 0 && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
@@ -482,7 +941,7 @@ export default function Documents() {
               key={doc.id}
               doc={doc}
               systemName={systemName(doc.ai_system_id)}
-              onOpen={() => setEditingDoc(doc)}
+              onOpen={() => navigate(`/documents/${doc.id}`)}
               onDelete={() => askToDelete(doc)}
             />
           ))}
@@ -520,7 +979,7 @@ export default function Documents() {
       {documentToDelete && (
         <Dialog labelledBy="delete-document-title" onClose={() => setDocumentToDelete(null)} className="max-w-md">
           <div className="px-5 pb-5 pt-5 sm:px-6 sm:pt-6">
-            <h2 id="delete-document-title" className="display text-[19px] leading-tight">
+            <h2 id="delete-document-title" className="display text-[1.1875rem] leading-tight">
               Delete this document?
             </h2>
             <p className="mt-2 break-words text-muted">
@@ -562,7 +1021,7 @@ export default function Documents() {
             }}
           >
             <div className="px-5 pt-5 sm:px-6 sm:pt-6">
-              <h2 id="generate-document-title" className="display text-[19px] leading-tight">
+              <h2 id="generate-document-title" className="display text-[1.1875rem] leading-tight">
                 Generate document
               </h2>
               <p className="mt-1 text-sm text-muted">
@@ -593,7 +1052,7 @@ export default function Documents() {
               <fieldset>
                 <legend className="label">Document type</legend>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {GENERATABLE_TYPES.map((type) => (
+                  {generateChoices.map((type) => (
                     <label key={type.value} className="choice items-start py-2.5">
                       <input
                         type="radio"
@@ -605,11 +1064,28 @@ export default function Documents() {
                       />
                       <span className="min-w-0">
                         <span className="block text-sm font-medium leading-snug text-ink">{type.label}</span>
-                        <span className="meta block">{type.article}</span>
+                        {type.article && <span className="meta block">{type.article}</span>}
+                        {type.description && (
+                          <span className="meta mt-1 block leading-snug">{type.description}</span>
+                        )}
                       </span>
                     </label>
                   ))}
                 </div>
+                <p className="hint">
+                  Incident reports have no template. Write one with{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowModal(false)
+                      setShowBlank(true)
+                    }}
+                    className="link"
+                  >
+                    a blank document
+                  </button>
+                  .
+                </p>
               </fieldset>
 
               {generateMutation.isError && (
@@ -655,14 +1131,71 @@ export default function Documents() {
           className="flex h-[90vh] max-w-6xl flex-col overflow-hidden"
         >
           <DocumentEditor
+            key={`${editingDoc.id}-${editorKey}`}
             documentId={editingDoc.id}
             initialContent={editingDoc.content || ''}
             onSave={handleSaveDocument}
             onClose={closeEditor}
             title={docType(editingDoc.document_type).label}
-            subtitle={systemName(editingDoc.ai_system_id) ?? editingDoc.title}
+            subtitle={editorSubtitle(editingDoc, systemName(editingDoc.ai_system_id))}
+            readOnly={editingDoc.status === 'archived'}
+            notice={
+              editingDoc.status === 'archived'
+                ? 'Archived documents are read-only. To change this one, restore it to draft from the status menu.'
+                : editingDoc.is_template
+                  ? `This is a template: AI drafting was unavailable when it was made. Fill in the bracketed sections${
+                      editingDoc.ai_system_id !== null ? ', or redraft it with AI later' : ''
+                    }.`
+                  : undefined
+            }
+            actions={(flush) => (
+              <EditorActions
+                doc={editingDoc}
+                flush={flush}
+                onShare={() => setDocumentToShare(editingDoc)}
+                onRename={() => setRenaming(true)}
+                onRedraft={() => setRedrafting(true)}
+                onUpdated={handleDocumentUpdated}
+              />
+            )}
           />
         </Dialog>
+      )}
+
+      {documentToShare && <ShareDialog doc={documentToShare} onClose={() => setDocumentToShare(null)} />}
+
+      {editingDoc && renaming && (
+        <RenameDialog doc={editingDoc} onRenamed={handleDocumentUpdated} onClose={() => setRenaming(false)} />
+      )}
+
+      {editingDoc && redrafting && (
+        <RedraftDialog
+          doc={editingDoc}
+          onRedrafted={(updated) => {
+            handleDocumentUpdated(updated)
+            setEditorKey((key) => key + 1)
+          }}
+          onClose={() => setRedrafting(false)}
+        />
+      )}
+
+      {showBlank && (
+        <NativeDialog
+          title="Blank document"
+          description="Start from an empty page. You write it in the editor, with the same autosave and versions."
+          onClose={() => setShowBlank(false)}
+        >
+          <BlankDocumentForm
+            systems={systems}
+            onCancel={() => setShowBlank(false)}
+            onCreated={(doc) => {
+              setShowBlank(false)
+              queryClient.invalidateQueries({ queryKey: ['documents'] })
+              queryClient.setQueryData(['document', String(doc.id)], doc)
+              navigate(`/documents/${doc.id}`)
+            }}
+          />
+        </NativeDialog>
       )}
     </div>
   )

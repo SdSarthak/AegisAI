@@ -103,12 +103,13 @@ def db_session(db_engine) -> Session:
 def client(db_engine):
     """Create test client with test database."""
     from app.core.database import get_db
-    from app.core.rate_limit import guard_scan_rate_limiter
+    from app.core.rate_limit import guard_scan_rate_limiter, document_generation_rate_limiter
 
     connection = db_engine.connect()
     transaction = connection.begin()
     session = sessionmaker(autocommit=False, autoflush=False, bind=connection)()
     guard_scan_rate_limiter._local_attempts_by_key.clear()
+    document_generation_rate_limiter.clear_local_attempts()
 
     def override_get_db():
         yield session
@@ -357,3 +358,14 @@ def clear_auth_rate_limits():
     auth_register_rate_limiter.consecutive_failures = 0
     yield
     reset_auth_rate_limits()
+
+
+@pytest.fixture(autouse=True)
+def no_shared_regulation_index(tmp_path, monkeypatch):
+    """Hide a locally built EU AI Act index, so tests see only what they create."""
+    from app.modules.rag import shared_index
+
+    monkeypatch.setattr(shared_index, "SHARED_INDEX_DIR", tmp_path / "no_shared_index")
+    shared_index.reset_shared_index_cache()
+    yield
+    shared_index.reset_shared_index_cache()

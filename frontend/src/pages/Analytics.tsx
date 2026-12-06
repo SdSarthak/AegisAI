@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts'
 import ComplianceRiskChart from '../components/ComplianceRiskChart'
+import GuardAuditLog from '../components/GuardAuditLog'
 import { analyticsApi } from '../services/api'
 import { formatLastUpdated, parseServerDate } from '../utils/date'
 import { axisProps, useChartTheme } from '../utils/chartTheme'
@@ -62,7 +63,7 @@ interface TooltipContentProps {
 
 function TooltipPanel({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-md border border-line bg-surface px-3 py-2 text-[13px] leading-snug text-ink">
+    <div className="rounded-md border border-line bg-surface px-3 py-2 text-[0.8125rem] leading-snug text-ink">
       {children}
     </div>
   )
@@ -146,7 +147,7 @@ function ChartLoading({ label }: { label: string }) {
 
 function ChartMessage({ title, message }: { title: string; message?: string }) {
   return (
-    <div className="grid h-72 place-content-center px-6 text-center">
+    <div className="grid min-h-40 place-content-center px-6 py-8 text-center sm:h-72 sm:py-0">
       <p className="font-medium text-ink">{title}</p>
       {message && <p className="meta mx-auto mt-1 max-w-[40ch]">{message}</p>}
     </div>
@@ -345,7 +346,7 @@ export default function Analytics() {
           id="analytics-system"
           value={selectedSystemId ?? ''}
           onChange={(e) => setSelectedSystemId(Number(e.target.value))}
-          className="field h-8 w-auto max-w-[14rem] py-0 pl-2.5 text-[13px]"
+          className="field h-8 w-auto max-w-[14rem] py-0 pl-2.5 text-[0.8125rem]"
         >
           {systemOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
@@ -570,6 +571,8 @@ export default function Analytics() {
         ) : (
           <ComplianceRiskChart data={riskPieData} />
         )}
+
+        <GuardAuditLog />
       </div>
     </div>
   )

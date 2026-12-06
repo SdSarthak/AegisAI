@@ -1,4 +1,5 @@
 from __future__ import annotations
+import re
 from typing import Literal
 from dataclasses import dataclass
 
@@ -92,3 +93,148 @@ def evaluate_compliance(
         ))
 
     return results
+
+
+# ---------------------------------------------------------------------------
+# Use case answer -> risk tier
+# ---------------------------------------------------------------------------
+
+RISK_ORDER = {"minimal": 0, "limited": 1, "high": 2, "unacceptable": 3}
+
+
+@dataclass(frozen=True)
+class UseCaseRisk:
+    level: str  # "unacceptable", "high" or "limited"
+    reason: str
+
+
+# Checked top to bottom, so a prohibited practice wins over a high-risk area.
+# Each pattern lists words that must all appear in the use case; a word ending
+# in "*" matches any word starting with it. Underscores count as spaces, so
+# the questionnaire's "hr_recruitment" reads as "hr recruitment".
+_USE_CASE_RULES: list[tuple[str, tuple[str, ...], str]] = [
+    ("unacceptable", ("social scor*",),
+     "Social scoring is a prohibited practice (Article 5(1)(c))"),
+    ("unacceptable", ("subliminal*", "manipulat*"),
+     "Manipulative or subliminal techniques are a prohibited practice (Article 5(1)(a))"),
+    ("unacceptable", ("exploit* vulnerab*",),
+     "Exploiting people's vulnerabilities is a prohibited practice (Article 5(1)(b))"),
+    ("unacceptable", ("facial scrap*", "face scrap*", "untargeted scrap*"),
+     "Untargeted scraping of facial images is a prohibited practice (Article 5(1)(e))"),
+    ("unacceptable", ("emotion* work*", "emotion* employ*", "emotion* school*", "emotion* educat*", "emotion* student*"),
+     "Emotion recognition at work or in education is a prohibited practice (Article 5(1)(f))"),
+    ("unacceptable", (
+        "realtime biometric* public", "real time biometric* public", "remote biometric* public",
+        "realtime biometric* police", "real time biometric* police",
+        "realtime biometric* law enforcement", "real time biometric* law enforcement",
+        "live facial recognition public",
+    ), "Real-time remote biometric identification in public for law enforcement is a prohibited practice (Article 5(1)(h))"),
+    ("high", ("biometric*",),
+     "Biometric identification or categorisation is high risk (Annex III point 1)"),
+    ("high", ("critical infrastructure", "power grid", "energy grid", "electricity", "water supply", "gas supply", "road traffic"),
+     "Safety components of critical infrastructure are high risk (Annex III point 2)"),
+    ("high", ("educat*", "vocational", "admission*", "student*", "proctor*"),
+     "Education and vocational training uses are high risk (Annex III point 3)"),
+    ("high", ("hr", "recruit*", "hiring", "employment", "cv", "cvs", "candidate*", "applicant*", "workforce", "personnel"),
+     "Recruitment, CV screening and other employment uses are high risk (Annex III point 4)"),
+    ("high", ("credit*", "loan*", "lending", "insurance", "insurer*", "essential service*", "public benefit*",
+              "social benefit*", "welfare", "triage", "emergency call*"),
+     "Access to essential services, credit scoring and insurance pricing are high risk (Annex III point 5)"),
+    ("high", ("law enforcement", "police", "policing", "crime*", "criminal*", "forensic*"),
+     "Law enforcement uses are high risk (Annex III point 6)"),
+    ("high", ("migration", "migrant*", "immigra*", "border*", "asylum", "visa", "visas"),
+     "Migration, asylum and border control uses are high risk (Annex III point 7)"),
+    ("high", ("justice", "judicial", "judge*", "court", "courts", "sentencing", "legal aid", "election*",
+              "electoral", "voting", "voter*", "democra*"),
+     "Justice and democratic processes are high risk (Annex III point 8)"),
+    ("limited", ("chatbot*", "chat bot*", "chat", "virtual assistant*", "conversational", "customer service",
+                 "customer support", "helpdesk"),
+     "Systems that talk to people must tell them they are dealing with an AI (Article 50(1))"),
+    ("limited", ("generat*", "deepfake*", "deep fake*", "synthetic", "genai", "llm*"),
+     "Generated or manipulated content must be marked as made by AI (Article 50(2) and 50(4))"),
+    ("limited", ("emotion*",),
+     "People must be told when emotion recognition is used on them (Article 50(3))"),
+]
+
+
+def _word_matches(word: str, tokens: list[str]) -> bool:
+    if word.endswith("*"):
+        return any(token.startswith(word[:-1]) for token in tokens)
+    return word in tokens
+
+
+def classify_use_case(use_case: str | None) -> UseCaseRisk | None:
+    """Return the highest EU AI Act tier the use case answer points to, if any."""
+    if not use_case:
+        return None
+    tokens = re.findall(r"[a-z0-9]+", use_case.lower())
+    for level, patterns, reason in _USE_CASE_RULES:
+        for pattern in patterns:
+            if all(_word_matches(word, tokens) for word in pattern.split()):
+                return UseCaseRisk(level=level, reason=reason)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Checklist per risk tier, used for the compliance score
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ChecklistDuty:
+    id: str
+    label: str
+    article: str | None = None
+    required: bool = True
+
+
+# Ids are stored with each system's ticks, so keep them stable.
+CHECKLISTS: dict[str, list[ChecklistDuty]] = {
+    "unacceptable": [
+        ChecklistDuty("stop_use", "Stop using it in the EU", "Article 5"),
+        ChecklistDuty("keep_records", "Keep records of how it was built, used and assessed"),
+        ChecklistDuty("legal_advice", "Get legal advice before you change or reuse it"),
+    ],
+    "high": [
+        ChecklistDuty("risk_management", "Set up a risk management process for the system's whole life", "Article 9"),
+        ChecklistDuty("data_governance", "Check training data for quality and bias", "Article 10"),
+        ChecklistDuty("technical_documentation", "Write the technical documentation", "Article 11"),
+        ChecklistDuty("event_logging", "Turn on automatic event logging", "Article 12"),
+        ChecklistDuty("instructions_for_use", "Give deployers clear instructions for use", "Article 13"),
+        ChecklistDuty("human_oversight", "Name a person who can step in and override it", "Article 14"),
+        ChecklistDuty("accuracy_security", "Test accuracy, robustness and cybersecurity", "Article 15"),
+        ChecklistDuty("conformity_assessment", "Complete a conformity assessment", "Article 43"),
+        ChecklistDuty("eu_registration", "Register it in the EU database", "Article 49"),
+    ],
+    "limited": [
+        ChecklistDuty("ai_disclosure", "Tell people they are dealing with an AI, unless it is obvious", "Article 50(1)"),
+        ChecklistDuty("label_generated_content", "Mark generated content as made by AI", "Article 50(2)"),
+    ],
+    "minimal": [
+        ChecklistDuty(
+            "record_decision",
+            "Note why no AI Act duties apply, and recheck if its use changes",
+            required=False,
+        ),
+    ],
+}
+
+
+def checklist_for(risk_level: str | None) -> list[ChecklistDuty]:
+    if not risk_level:
+        return []
+    return CHECKLISTS.get(str(risk_level).lower().strip(), [])
+
+
+def checklist_score(risk_level: str | None, progress: dict | None) -> float | None:
+    """Percentage of the tier's required checklist items that are done.
+
+    None until the system is classified; 100 when the tier has no required items.
+    """
+    if not risk_level:
+        return None
+    required = [item for item in checklist_for(risk_level) if item.required]
+    if not required:
+        return 100.0
+    progress = progress or {}
+    done = sum(1 for item in required if progress.get(item.id) is True)
+    return round(done * 100 / len(required), 1)

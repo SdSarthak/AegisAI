@@ -1,9 +1,23 @@
 import { type FormEvent, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronRight, Download, SlidersHorizontal } from 'lucide-react'
 import CopyButton from '../components/CopyButton'
 import GuardExplanation from '../components/GuardExplanation'
+import ExplainButton from '../components/ExplainButton'
+import {
+  BatchCheck,
+  ExportLogDialog,
+  GuardSettingsDialog,
+  LayerResult,
+} from '../components/GuardTools'
+import {
+  GUARD_LAYERS,
+  asSentence,
+  decisionMeta,
+  layerSummary,
+  type GuardLayer,
+} from '../utils/guard'
 import {
   Badge,
   Empty,
@@ -14,13 +28,15 @@ import {
   Spinner,
 } from '../components/ui'
 import { formatRelativeTime, parseServerDate } from '../utils/date'
-import { TONE_TEXT, type Tone } from '../utils/risk'
+import { TONE_TEXT } from '../utils/risk'
+import { apiErrorMessage } from '../utils/apiError'
 import {
   guardApi,
   guardHistoryApi,
   type GuardExplainResponse,
   type GuardScanLog,
   type GuardScanResponse,
+  type GuardTestResponse,
 } from '../services/api'
 
 type GuardMetrics = {
@@ -53,29 +69,8 @@ function buildMetrics(result: GuardScanResponse | null, scannedAt: string): Guar
   }
 }
 
-/** How each guard decision is named and coloured. */
-function decisionMeta(decision: string): { label: string; tone: Tone } {
-  switch (decision) {
-    case 'allow':
-      return { label: 'Passed', tone: 'ok' }
-    case 'sanitize':
-      return { label: 'Sanitized', tone: 'warn' }
-    case 'block':
-      return { label: 'Blocked', tone: 'danger' }
-    default:
-      return { label: decision.charAt(0).toUpperCase() + decision.slice(1), tone: 'neutral' }
-  }
-}
-
-/** The API's reasoning is a bare phrase; end it like a sentence. */
-function asSentence(text: string): string {
-  const trimmed = text.trim()
-  if (!trimmed || /[.!?]$/.test(trimmed)) return trimmed
-  return `${trimmed}.`
-}
-
 const PROMPT_BLOCK =
-  'whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3.5 py-3 font-mono text-[13px] leading-6 text-ink'
+  'whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-2 px-3.5 py-3 font-mono text-[0.8125rem] leading-6 text-ink'
 
 /* ------------------------------------------------------- Recent scans */
 
@@ -160,7 +155,7 @@ function RecentScans() {
   const now = new Date()
 
   return (
-    <section aria-labelledby="guard-history-title" className="mt-10">
+    <section aria-labelledby="guard-history-title" className="mt-2 2xl:mt-0">
       <h2 id="guard-history-title" className="section-title">
         Recent scans
       </h2>
@@ -208,7 +203,7 @@ function WeeklyFigures() {
         <p role="status" className="sr-only">
           Loading figures for the last 7 days
         </p>
-        <div aria-hidden="true" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+        <div aria-hidden="true" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 2xl:grid-cols-2 2xl:[&>*:first-child]:col-span-2">
           {[0, 1, 2].map((i) => (
             <div key={i} className="rounded-lg border border-line bg-surface px-4 py-3">
               <div className="skeleton h-3 w-24" />
@@ -243,7 +238,7 @@ function WeeklyFigures() {
   const sanitized = data.by_decision.sanitize?.count ?? 0
 
   return (
-    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1 2xl:grid-cols-2 2xl:[&>*:first-child]:col-span-2">
       <Metric label="Scanned in the last 7 days" value={total.toLocaleString()} />
       <Metric
         label="Blocked"
@@ -271,6 +266,10 @@ export default function GuardConsole() {
   const [scannedAt, setScannedAt] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [mode, setMode] = useState<'one' | 'many'>('one')
+  const [layer, setLayer] = useState<GuardLayer>('all')
+  const [layerResult, setLayerResult] = useState<GuardTestResponse | null>(null)
+  const [dialog, setDialog] = useState<'settings' | 'export' | null>(null)
 
   const metrics = useMemo(
     () => buildMetrics(result, scannedAt),
@@ -297,6 +296,7 @@ export default function GuardConsole() {
       setError(null)
       setSubmittedPrompt('')
       setResult(null)
+      setLayerResult(null)
       setExplanation(null)
       setExplanationError(null)
       setScannedAt('')
@@ -308,9 +308,21 @@ export default function GuardConsole() {
     setIsLoading(true)
     setError(null)
     setResult(null)
+    setLayerResult(null)
     setExplanation(null)
     setExplanationError(null)
     setScannedAt('')
+
+    if (layer !== 'all') {
+      try {
+        setLayerResult(await guardApi.testLayer(trimmedPrompt, layer))
+      } catch (testError: unknown) {
+        setError(apiErrorMessage(testError, 'Unable to run this check right now.'))
+      } finally {
+        setIsLoading(false)
+      }
+      return
+    }
 
     try {
       const data = await guardApi.scan(trimmedPrompt)
@@ -326,11 +338,7 @@ export default function GuardConsole() {
       queryClient.invalidateQueries({ queryKey: ['guard-stats'] })
       queryClient.invalidateQueries({ queryKey: ['guard-history'] })
     } catch (scanError: unknown) {
-      const message = scanError instanceof Error
-        ? scanError.message
-        : 'Unable to run the guard scan right now.'
-
-      setError(message)
+      setError(apiErrorMessage(scanError, 'Unable to run the guard scan right now.'))
     } finally {
       setIsLoading(false)
     }
@@ -355,175 +363,246 @@ export default function GuardConsole() {
   }
 
   const verdict = !isLoading && result ? decisionMeta(result.decision) : null
+  const layerVerdict = !isLoading && layerResult ? layerSummary(layerResult) : null
 
   return (
     <div>
       <PageHeader
         title="Prompt guard"
         subtitle="Checks prompts for injection attempts, then passes, sanitizes or blocks each one."
+        actions={
+          <>
+            <button type="button" onClick={() => setDialog('export')} className="btn-secondary">
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Download log
+            </button>
+            <button type="button" onClick={() => setDialog('settings')} className="btn-secondary">
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Settings
+            </button>
+          </>
+        }
       />
+      {dialog === 'settings' && <GuardSettingsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'export' && <ExportLogDialog onClose={() => setDialog(null)} />}
 
-      <div className="max-w-3xl">
-        <section aria-label="Last 7 days" className="mb-8">
+      {/* One column: figures, form, recent scans. From 2xl the form and its
+          result get the left column, and the figures and recent scans sit
+          on the right. */}
+      <div className="grid gap-y-8 [grid-template-areas:'figures'_'main'_'recent'] 2xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] 2xl:grid-rows-[auto_1fr] 2xl:gap-x-12 2xl:[grid-template-areas:'main_figures'_'main_recent']">
+        <section aria-label="Last 7 days" className="min-w-0 max-w-3xl [grid-area:figures]">
           <WeeklyFigures />
         </section>
 
-        <form onSubmit={handleScan}>
-          <label htmlFor="guard-prompt" className="label">
-            Test a prompt
-          </label>
-          <textarea
-            id="guard-prompt"
-            value={prompt}
-            onChange={(event) => {
-              setPrompt(event.target.value)
-              if (promptError) setPromptError(null)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-                event.currentTarget.form?.requestSubmit()
-              }
-            }}
-            placeholder="Paste the prompt you want to check"
-            rows={6}
-            disabled={isLoading}
-            aria-invalid={promptError ? true : undefined}
-            aria-describedby={promptError ? 'guard-prompt-error' : undefined}
-            className={clsx('field resize-y leading-6', promptError && 'field-invalid')}
-          />
-          {promptError && (
-            <p id="guard-prompt-error" role="alert" className="field-error">
-              {promptError}
-            </p>
-          )}
-
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button type="submit" disabled={isLoading} className="btn-primary">
-              Check prompt
+        <div className="min-w-0 max-w-3xl [grid-area:main] 2xl:max-w-none">
+          <div role="group" aria-label="What to check" className="mb-5 flex gap-1.5">
+            <button
+              type="button"
+              aria-pressed={mode === 'one'}
+              onClick={() => setMode('one')}
+              className="chip"
+            >
+              One prompt
             </button>
-            {isLoading && <Spinner label="Checking prompt" />}
-            <p aria-live="polite" className="min-w-0 flex-1 text-sm">
-              {verdict && result && (
-                <span className={verdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[verdict.tone]}>
-                  <span className="font-semibold">{verdict.label}.</span> {asSentence(result.reasoning)}
-                </span>
-              )}
-            </p>
+            <button
+              type="button"
+              aria-pressed={mode === 'many'}
+              onClick={() => setMode('many')}
+              className="chip"
+            >
+              Several prompts
+            </button>
           </div>
-        </form>
 
-        {!isLoading && error && (
-          <div className="mt-5">
-            <ErrorState title="Couldn't check this prompt" message={error} />
-          </div>
-        )}
-
-        {!isLoading && result && metrics && (
-          <section aria-labelledby="guard-result-title" className="mt-8 border-t border-line pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 id="guard-result-title" className="section-title">
-                Result
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExplain}
-                  disabled={isExplaining}
-                  className="btn-secondary btn-sm"
-                  title="Generate token-level attribution for this scan"
-                  aria-label="Explain this verdict"
-                >
-                  {isExplaining && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                  {isExplaining ? 'Explaining…' : 'Explain'}
-                </button>
-                <CopyButton
-                  text={responsePayload}
-                  label="Copy response"
-                  successMessage="Response JSON copied"
+          {mode === 'many' ? (
+            <BatchCheck />
+          ) : (
+            <>
+              <form onSubmit={handleScan}>
+                <label htmlFor="guard-prompt" className="label">
+                  Test a prompt
+                </label>
+                <textarea
+                  id="guard-prompt"
+                  value={prompt}
+                  onChange={(event) => {
+                    setPrompt(event.target.value)
+                    if (promptError) setPromptError(null)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                      event.currentTarget.form?.requestSubmit()
+                    }
+                  }}
+                  placeholder="Paste the prompt you want to check"
+                  rows={6}
+                  disabled={isLoading}
+                  aria-invalid={promptError ? true : undefined}
+                  aria-describedby={promptError ? 'guard-prompt-error' : undefined}
+                  className={clsx('field resize-y leading-6', promptError && 'field-invalid')}
                 />
-                <CopyButton
-                  text={rawMetrics}
-                  label="Copy metrics"
-                  successMessage="Metrics JSON copied"
-                />
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
-              <Metric label="Confidence" value={`${(metrics.confidence * 100).toFixed(1)}%`} />
-              <Metric label="Matched patterns" value={metrics.matchedPatternCount} />
-              <Metric label="Checked" value={formatRelativeTime(new Date(scannedAt))} />
-            </div>
-
-            {(explanation || explanationError) && (
-              <div className="mt-6">
-                {explanationError ? (
-                  <ErrorState title="Couldn't generate an explanation" message={explanationError} />
-                ) : (
-                  explanation && (
-                    <GuardExplanation
-                      text={submittedPrompt}
-                      explanation={explanation}
-                    />
-                  )
+                {promptError && (
+                  <p id="guard-prompt-error" role="alert" className="field-error">
+                    {promptError}
+                  </p>
                 )}
-              </div>
-            )}
 
-            <div className="mt-6">
-              <h3 className="font-medium text-ink">Matched patterns</h3>
-              {metrics.matchedPatterns.length > 0 ? (
-                <ul className="mt-2">
-                  {metrics.matchedPatterns.map((pattern, index) => (
-                    <li key={`${pattern}-${index}`} className="rule-row py-2.5">
-                      <span className="min-w-0 break-words font-mono text-[13px]">{pattern}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="meta mt-1">No regex patterns matched.</p>
+                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <label htmlFor="guard-layer" className="text-sm text-muted">
+                    Check with
+                  </label>
+                  <select
+                    id="guard-layer"
+                    value={layer}
+                    onChange={(event) => {
+                      setLayer(event.target.value as GuardLayer)
+                      setResult(null)
+                      setLayerResult(null)
+                      setError(null)
+                    }}
+                    disabled={isLoading}
+                    className="field w-auto py-1.5"
+                  >
+                    {GUARD_LAYERS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  {layer !== 'all' && (
+                    <span className="meta">One layer's raw output. Not logged.</span>
+                  )}
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <button type="submit" disabled={isLoading} className="btn-primary">
+                    Check prompt
+                  </button>
+                  {isLoading && <Spinner label="Checking prompt" />}
+                  <p aria-live="polite" className="min-w-0 flex-1 text-sm">
+                    {verdict && result && (
+                      <span className={verdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[verdict.tone]}>
+                        <span className="font-semibold">{verdict.label}.</span> {asSentence(result.reasoning)}
+                      </span>
+                    )}
+                    {layerVerdict && (
+                      <span className={layerVerdict.tone === 'neutral' ? 'text-ink' : TONE_TEXT[layerVerdict.tone]}>
+                        {layerVerdict.text}
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </form>
+
+              {!isLoading && error && (
+                <div className="mt-5">
+                  <ErrorState title="Couldn't check this prompt" message={error} />
+                </div>
               )}
-            </div>
 
-            {result.sanitized_prompt && (
-              <div className="mt-6">
-                <h3 className="mb-2 font-medium text-ink">Sanitized prompt</h3>
-                <pre className={PROMPT_BLOCK}>{result.sanitized_prompt}</pre>
-              </div>
-            )}
+              {!isLoading && layerResult && <LayerResult response={layerResult} />}
 
-            <div className="mt-6">
-              <h3 className="mb-2 font-medium text-ink">Submitted prompt</h3>
-              <pre className={clsx(PROMPT_BLOCK, 'max-h-56 overflow-auto')}>{submittedPrompt}</pre>
-            </div>
+              {!isLoading && result && metrics && (
+                <section aria-labelledby="guard-result-title" className="mt-8 border-t border-line pt-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 id="guard-result-title" className="section-title">
+                      Result
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ExplainButton busy={isExplaining} onClick={handleExplain} />
+                      <CopyButton
+                        text={responsePayload}
+                        label="Copy response"
+                        successMessage="Response JSON copied"
+                      />
+                      <CopyButton
+                        text={rawMetrics}
+                        label="Copy metrics"
+                        successMessage="Metrics JSON copied"
+                      />
+                    </div>
+                  </div>
 
-            <details className="group mt-6 rounded-lg border border-line bg-surface-2">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-                <ChevronRight
-                  className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-                Raw JSON
-              </summary>
-              <div className="space-y-4 border-t border-line px-4 py-4">
-                <div>
-                  <p className="meta mb-1.5">Response payload</p>
-                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
-                    {responsePayload}
-                  </pre>
-                </div>
-                <div>
-                  <p className="meta mb-1.5">Metrics</p>
-                  <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
-                    {rawMetrics}
-                  </pre>
-                </div>
-              </div>
-            </details>
-          </section>
-        )}
+                  <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
+                    <Metric label="Confidence" value={`${(metrics.confidence * 100).toFixed(1)}%`} />
+                    <Metric label="Matched patterns" value={metrics.matchedPatternCount} />
+                    <Metric label="Checked" value={formatRelativeTime(new Date(scannedAt))} />
+                  </div>
 
-        <RecentScans />
+                  {(explanation || explanationError) && (
+                    <div className="mt-6">
+                      {explanationError ? (
+                        <ErrorState title="Couldn't generate an explanation" message={explanationError} />
+                      ) : (
+                        explanation && (
+                          <GuardExplanation
+                            text={submittedPrompt}
+                            explanation={explanation}
+                          />
+                        )
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-6">
+                    <h3 className="font-medium text-ink">Matched patterns</h3>
+                    {metrics.matchedPatterns.length > 0 ? (
+                      <ul className="mt-2">
+                        {metrics.matchedPatterns.map((pattern, index) => (
+                          <li key={`${pattern}-${index}`} className="rule-row py-2.5">
+                            <span className="min-w-0 break-words font-mono text-[0.8125rem]">{pattern}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="meta mt-1">No regex patterns matched.</p>
+                    )}
+                  </div>
+
+                  {result.sanitized_prompt && (
+                    <div className="mt-6">
+                      <h3 className="mb-2 font-medium text-ink">Sanitized prompt</h3>
+                      <pre className={PROMPT_BLOCK}>{result.sanitized_prompt}</pre>
+                    </div>
+                  )}
+
+                  <div className="mt-6">
+                    <h3 className="mb-2 font-medium text-ink">Submitted prompt</h3>
+                    <pre className={clsx(PROMPT_BLOCK, 'max-h-56 overflow-auto')}>{submittedPrompt}</pre>
+                  </div>
+
+                  <details className="group mt-6 rounded-lg border border-line bg-surface-2">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
+                      <ChevronRight
+                        className="h-4 w-4 flex-none text-muted transition-transform group-open:rotate-90"
+                        aria-hidden="true"
+                      />
+                      Raw JSON
+                    </summary>
+                    <div className="space-y-4 border-t border-line px-4 py-4">
+                      <div>
+                        <p className="meta mb-1.5">Response payload</p>
+                        <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                          {responsePayload}
+                        </pre>
+                      </div>
+                      <div>
+                        <p className="meta mb-1.5">Metrics</p>
+                        <pre className="max-h-80 overflow-auto font-mono text-xs leading-6 text-ink">
+                          {rawMetrics}
+                        </pre>
+                      </div>
+                    </div>
+                  </details>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className="min-w-0 max-w-3xl [grid-area:recent]">
+          <RecentScans />
+        </div>
       </div>
     </div>
   )

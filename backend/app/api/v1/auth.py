@@ -12,11 +12,15 @@ Dependencies:
   - pydantic      : request/response schema validation
 """
 
+import hmac
+import logging
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -24,7 +28,12 @@ from app.core.security import (
     verify_password,
     get_password_hash,
     create_access_token,
+    create_password_reset_token,
     get_current_user,
+    normalize_email,
+    password_fingerprint,
+    read_password_reset_token,
+    validate_password_strength,
 )
 from app.core.config import settings
 from app.core.rate_limit import DistributedRateLimiter
@@ -58,6 +67,7 @@ auth_register_rate_limiter = DistributedRateLimiter(failure_threshold=5, recover
 
 router = APIRouter()
 users_router = APIRouter()
+logger = logging.getLogger(__name__)
 
 DEFAULT_DASHBOARD_LAYOUT = {
     "layout": [
@@ -108,7 +118,11 @@ def register(
         )
 
     try:
-        existing_user = db.query(User).filter(User.email == user_data.email).first()
+        # user_data.email is already lowercase; lower() the column too so
+        # accounts saved before emails were normalised still count.
+        existing_user = (
+            db.query(User).filter(func.lower(User.email) == user_data.email).first()
+        )
         if existing_user:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -161,7 +175,8 @@ def login(
 ):
     """Authenticate a user and return an access token."""
     client_ip = _get_request_ip(request)
-    login_key = f"auth:login:{form_data.username.lower()}:{client_ip}"
+    email = normalize_email(form_data.username)
+    login_key = f"auth:login:{email}:{client_ip}"
     limited, retry_after = auth_login_rate_limiter.check_and_consume(
         key=login_key,
         limit=_AUTH_LOGIN_RATE_LIMIT_REQUESTS,
@@ -178,7 +193,7 @@ def login(
             headers={"Retry-After": str(retry_after)},
         )
 
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = db.query(User).filter(func.lower(User.email) == email).first()
 
     # Always run a constant-time bcrypt comparison regardless of whether the
     # user exists.  Without this, an attacker can distinguish "user not found"
@@ -248,7 +263,159 @@ def change_password(
     current_user.token_version += 1
     current_user = db.merge(current_user)
     db.commit()
-    return {"message": "Password updated successfully"}
+    # The new token_version signs out every session. The one that made the
+    # change gets a new token, so it carries on without signing in again.
+    access_token = create_access_token(
+        data={"sub": str(current_user.id)},
+        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        token_version=current_user.token_version,
+    )
+    return {
+        "message": "Password updated successfully",
+        "access_token": access_token,
+        "token_type": "bearer",
+    }
+
+
+# ── Password reset ───────────────────────────────────────────────────────────
+
+FORGOT_PASSWORD_MESSAGE = (
+    "If an account exists for that email, we've sent it a link to reset the password."
+)
+INVALID_RESET_LINK_MESSAGE = "This reset link is invalid or has expired. Ask for a new one."
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email_address(cls, v):
+        return normalize_email(v) if isinstance(v, str) else v
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., min_length=1, max_length=2048)
+    new_password: str = Field(..., max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+
+def password_reset_email_enabled() -> bool:
+    return bool(settings.RESEND_API_KEY and settings.EMAIL_FROM)
+
+
+def _send_password_reset_email(email: str, token: str) -> None:
+    """Email the reset link through Resend. Runs after the response is sent."""
+    link = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={token}"
+    if not password_reset_email_enabled():
+        logger.warning(
+            "Password reset requested, but email isn't configured "
+            "(set RESEND_API_KEY and EMAIL_FROM)."
+        )
+        if settings.DEBUG:
+            # Local development only, so the link can be opened from the log.
+            logger.info("Password reset link: %s", link)
+        return
+
+    minutes = settings.PASSWORD_RESET_EXPIRE_MINUTES
+    try:
+        import httpx
+
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {settings.RESEND_API_KEY}"},
+            json={
+                "from": settings.EMAIL_FROM,
+                "to": [email],
+                "subject": "Reset your AegisAI password",
+                "text": (
+                    "Someone asked to reset the password for your AegisAI account.\n\n"
+                    f"Open this link within {minutes} minutes to choose a new one:\n"
+                    f"{link}\n\n"
+                    "If it wasn't you, ignore this email. Your password stays the same."
+                ),
+            },
+            timeout=10.0,
+        )
+        response.raise_for_status()
+    except Exception as exc:
+        # Never log the link: anyone reading the logs could use it.
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        logger.error(
+            "Couldn't send the password reset email (%s, status %s).",
+            type(exc).__name__,
+            status_code,
+        )
+
+
+@router.get("/password-reset/available")
+def password_reset_available():
+    """Whether this server can email password reset links."""
+    return {"email_enabled": password_reset_email_enabled()}
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Email a password reset link if the account exists.
+
+    The answer is the same either way, so it can't be used to find out
+    which emails have accounts.
+    """
+    client_ip = _get_request_ip(request)
+    limited, retry_after = auth_login_rate_limiter.check_and_consume(
+        key=f"auth:forgot-password:{payload.email}:{client_ip}",
+        limit=_AUTH_LOGIN_RATE_LIMIT_REQUESTS,
+        window_seconds=_AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+        fail_closed=True,
+    )
+    if limited:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "field": "general",
+                "message": "Too many reset requests. Please try again later.",
+            },
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    user = db.query(User).filter(func.lower(User.email) == payload.email).first()
+    if user is not None and user.is_active:
+        token = create_password_reset_token(user.id, user.hashed_password)
+        background_tasks.add_task(_send_password_reset_email, user.email, token)
+    return {"message": FORGOT_PASSWORD_MESSAGE}
+
+
+@router.post("/reset-password", status_code=status.HTTP_200_OK)
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+    """Set a new password from a reset link and sign out every session."""
+    claims = read_password_reset_token(payload.token)
+    user = db.query(User).filter(User.id == claims[0]).first() if claims else None
+    # The token carries a fingerprint of the password it was issued for, so
+    # it stops working once the password has changed.
+    if (
+        claims is None
+        or user is None
+        or not user.is_active
+        or not hmac.compare_digest(claims[1], password_fingerprint(user.hashed_password))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"field": "general", "message": INVALID_RESET_LINK_MESSAGE},
+        )
+
+    user.hashed_password = get_password_hash(payload.new_password)
+    user.token_version = (user.token_version or 0) + 1
+    db.commit()
+    return {"message": "Your password has been reset. Sign in with the new one."}
 
 
 @users_router.patch("/me", response_model=UserResponse)
@@ -358,9 +525,46 @@ oauth.register(
 )
 
 
+def _oauth_configured(provider: str) -> bool:
+    if provider == "google":
+        return bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET)
+    if provider == "github":
+        return bool(settings.GITHUB_CLIENT_ID and settings.GITHUB_CLIENT_SECRET)
+    return False
+
+
+def _oauth_redirect_uri(provider: str) -> str:
+    # Built from settings, not the request: behind the frontend's proxy the
+    # request host is the API server, whose cookies the browser never sees.
+    base = (settings.OAUTH_REDIRECT_BASE_URL or settings.FRONTEND_URL).rstrip("/")
+    return f"{base}{settings.API_V1_PREFIX}/auth/{provider}/callback"
+
+
+def _oauth_failed() -> RedirectResponse:
+    return RedirectResponse(url=f"{settings.FRONTEND_URL.rstrip('/')}/login?oauth_error=1")
+
+
+def _oauth_signed_in(user: User) -> RedirectResponse:
+    access_token = create_access_token(
+        data={"sub": str(user.id)},
+        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        token_version=user.token_version,
+    )
+    return RedirectResponse(
+        url=f"{settings.FRONTEND_URL.rstrip('/')}/oauth/callback#token={access_token}"
+    )
+
+
+@router.get("/oauth/providers")
+def oauth_providers():
+    """Sign-in providers with keys on this server. The sign-in page shows only these."""
+    return {"google": _oauth_configured("google"), "github": _oauth_configured("github")}
+
+
 def _get_or_create_oauth_user(db: Session, email: str, full_name: str, provider: str, oauth_id: str, avatar_url: str) -> User:
     """Find existing user by email or create a new OAuth user."""
-    user = db.query(User).filter(User.email == email).first()
+    email = normalize_email(email)
+    user = db.query(User).filter(func.lower(User.email) == email).first()
     if user:
         user.oauth_provider = provider
         user.oauth_id = oauth_id
@@ -390,8 +594,9 @@ def _get_or_create_oauth_user(db: Session, email: str, full_name: str, provider:
 @router.get("/google")
 async def google_login(request: Request):
     """Redirect user to Google OAuth consent screen."""
-    redirect_uri = str(request.url_for("google_callback"))
-    return await oauth.google.authorize_redirect(request, redirect_uri)
+    if not _oauth_configured("google"):
+        raise HTTPException(status_code=404, detail="Google sign-in isn't set up on this server.")
+    return await oauth.google.authorize_redirect(request, _oauth_redirect_uri("google"))
 
 
 @router.get("/google/callback", name="google_callback")
@@ -400,11 +605,12 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
     try:
         token = await oauth.google.authorize_access_token(request)
     except Exception:
-        raise HTTPException(status_code=400, detail="Google authentication failed.")
+        logger.warning("Google sign-in failed at the callback.", exc_info=True)
+        return _oauth_failed()
 
     user_info = token.get("userinfo")
     if not user_info:
-        raise HTTPException(status_code=400, detail="Could not fetch user info from Google.")
+        return _oauth_failed()
 
     user = _get_or_create_oauth_user(
         db=db,
@@ -414,15 +620,7 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
         oauth_id=user_info["sub"],
         avatar_url=user_info.get("picture", ""),
     )
-
-    access_token = create_access_token(
-        data={"sub": str(user.id)},
-        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-    )
-
-    return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/oauth/callback#token={access_token}"
-    )
+    return _oauth_signed_in(user)
 
 
 # ── GitHub ────────────────────────────────────────────────────────────────────
@@ -430,8 +628,9 @@ async def google_callback(request: Request, db: Session = Depends(get_db)):
 @router.get("/github")
 async def github_login(request: Request):
     """Redirect user to GitHub OAuth consent screen."""
-    redirect_uri = str(request.url_for("github_callback"))
-    return await oauth.github.authorize_redirect(request, redirect_uri)
+    if not _oauth_configured("github"):
+        raise HTTPException(status_code=404, detail="GitHub sign-in isn't set up on this server.")
+    return await oauth.github.authorize_redirect(request, _oauth_redirect_uri("github"))
 
 
 @router.get("/github/callback", name="github_callback")
@@ -440,7 +639,8 @@ async def github_callback(request: Request, db: Session = Depends(get_db)):
     try:
         token = await oauth.github.authorize_access_token(request)
     except Exception:
-        raise HTTPException(status_code=400, detail="GitHub authentication failed.")
+        logger.warning("GitHub sign-in failed at the callback.", exc_info=True)
+        return _oauth_failed()
 
     resp = await oauth.github.get("user", token=token)
     profile = resp.json()
@@ -451,7 +651,7 @@ async def github_callback(request: Request, db: Session = Depends(get_db)):
         emails = emails_resp.json()
         primary = next((e["email"] for e in emails if e.get("primary") and e.get("verified")), None)
         if not primary:
-            raise HTTPException(status_code=400, detail="Could not retrieve verified email from GitHub.")
+            return _oauth_failed()
         email = primary
 
     user = _get_or_create_oauth_user(
@@ -462,12 +662,4 @@ async def github_callback(request: Request, db: Session = Depends(get_db)):
         oauth_id=str(profile["id"]),
         avatar_url=profile.get("avatar_url", ""),
     )
-
-    access_token = create_access_token(
-        data={"sub": str(user.id)},
-        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-    )
-
-    return RedirectResponse(
-        url=f"{settings.FRONTEND_URL}/oauth/callback#token={access_token}"
-    )
+    return _oauth_signed_in(user)

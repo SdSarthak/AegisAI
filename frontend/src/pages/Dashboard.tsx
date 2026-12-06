@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { Fragment, useState, useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import clsx from 'clsx'
@@ -10,11 +10,14 @@ import {
   FileEdit,
   FilePlus2,
   Plus,
+  SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react'
-import { aiSystemsApi, analyticsApi, documentsApi } from '../services/api'
+import { aiSystemsApi, analyticsApi, authApi, documentsApi } from '../services/api'
 import { useAuthStore } from '../stores/authStore'
 import RecentlyViewedSystems from '../components/RecentlyViewedSystems'
+import { CustomiseDashboardDialog } from '../components/DashboardCustomise'
+import { resolveSections, type DashboardSectionId } from '../utils/dashboardLayout'
 import {
   ComplianceStatus,
   ErrorState,
@@ -292,7 +295,7 @@ function SystemListItem({ system }: { system: SystemRow }) {
 
 function OverviewSkeleton({ eyebrow }: { eyebrow: string }) {
   return (
-    <div className="max-w-4xl" aria-busy="true">
+    <div aria-busy="true">
       <span role="status" className="sr-only">
         Loading your overview
       </span>
@@ -320,7 +323,7 @@ function OverviewSkeleton({ eyebrow }: { eyebrow: string }) {
 
 function FirstRun({ eyebrow }: { eyebrow: string }) {
   return (
-    <div className="max-w-4xl">
+    <div>
       <PageHeader
         eyebrow={eyebrow}
         title="Add your first AI system"
@@ -381,6 +384,14 @@ export default function Dashboard() {
     (documentsErrorDetail instanceof Error && documentsErrorDetail.message) ||
     'Check your connection and try again.'
 
+  // The saved section order; until it loads, or if it can't, the default shows
+  const { data: savedLayout } = useQuery({
+    queryKey: ['dashboard-layout'],
+    queryFn: authApi.getDashboardLayout,
+    staleTime: 300_000,
+  })
+  const [customising, setCustomising] = useState(false)
+
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
 
   useEffect(() => {
@@ -397,7 +408,7 @@ export default function Dashboard() {
 
   if (hasError) {
     return (
-      <div className="max-w-4xl">
+      <div>
         <PageHeader eyebrow={eyebrow} title="Overview" />
         <ErrorState
           title="Unable to load dashboard"
@@ -439,25 +450,11 @@ export default function Dashboard() {
   const highRisk =
     summary?.high_risk ?? systems.filter((s) => riskMeta(s.risk_level)?.level === 'high').length
 
-  return (
-    <div className="max-w-4xl space-y-10">
-      <div>
-        <PageHeader
-          eyebrow={eyebrow}
-          title={headline(ready, total)}
-          subtitle={`${deadlineText(monthsUntil(HIGH_RISK_DEADLINE))} ${workText(total - ready)}`}
-        />
-        <SegmentBar
-          label={caption}
-          segments={[
-            { value: ready, tone: 'ok' },
-            { value: inProgress, tone: 'warn' },
-            { value: decision, tone: 'danger' },
-          ]}
-        />
-        <p className="meta mt-2">{caption}</p>
-      </div>
+  const { order, hidden } = resolveSections(savedLayout)
+  const visible = order.filter((id) => !hidden.has(id))
 
+  const sections: Record<DashboardSectionId, ReactNode> = {
+    next_steps: (
       <section aria-labelledby="next-steps-title">
         <h2 id="next-steps-title" className="section-title mb-1">
           Your next steps
@@ -472,7 +469,8 @@ export default function Dashboard() {
           </ul>
         )}
       </section>
-
+    ),
+    figures: (
       <div className="grid gap-3 sm:grid-cols-3">
         <Metric label="Documents" value={documents.length} note={documentsNote} to="/documents" />
         <Metric
@@ -484,14 +482,15 @@ export default function Dashboard() {
         <Metric
           label="Prompt guard"
           value={
-            <span className="block text-[15px] font-medium leading-snug">
+            <span className="block text-[0.9375rem] font-medium leading-snug">
               Check prompts before they reach your models
             </span>
           }
           to="/guard"
         />
       </div>
-
+    ),
+    systems: (
       <section aria-labelledby="systems-title">
         <div className="mb-1 flex items-baseline justify-between gap-4">
           <h2 id="systems-title" className="section-title">
@@ -512,8 +511,43 @@ export default function Dashboard() {
           ))}
         </ul>
       </section>
+    ),
+    recently_viewed: <RecentlyViewedSystems />,
+  }
 
-      <RecentlyViewedSystems />
+  return (
+    <div className="space-y-10">
+      {customising && (
+        <CustomiseDashboardDialog saved={savedLayout} onClose={() => setCustomising(false)} />
+      )}
+      <div>
+        <PageHeader
+          eyebrow={eyebrow}
+          title={headline(ready, total)}
+          subtitle={`${deadlineText(monthsUntil(HIGH_RISK_DEADLINE))} ${workText(total - ready)}`}
+          actions={
+            <button type="button" onClick={() => setCustomising(true)} className="btn-secondary btn-sm">
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              Customise
+            </button>
+          }
+        />
+        <SegmentBar
+          label={caption}
+          segments={[
+            { value: ready, tone: 'ok' },
+            { value: inProgress, tone: 'warn' },
+            { value: decision, tone: 'danger' },
+          ]}
+        />
+        <p className="meta mt-2">{caption}</p>
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="meta">Every section is hidden. Use Customise to show them again.</p>
+      ) : (
+        visible.map((id) => <Fragment key={id}>{sections[id]}</Fragment>)
+      )}
 
       {lastUpdated && <p className="meta">Last updated {formatLastUpdated(lastUpdated)}</p>}
     </div>

@@ -1,9 +1,41 @@
 from typing import Optional
 
 from app.models.ai_system import AISystem, RiskAssessment
-from app.models.document import DocumentType
-from app.modules.llm.llm_client import LLMClient
+import logging
+
+from app.models.document import DocumentType, TEMPLATE_BANNER_MARKER
+from app.modules.llm.llm_client import (
+    LLM_FAILURE_ERROR,
+    LLM_FAILURE_NOT_CONFIGURED,
+    LLM_FAILURE_QUOTA,
+    LLMClient,
+    LLMUnavailableError,
+    classify_llm_error,
+)
 from app.modules.rag.vector_store import load_vector_store
+
+logger = logging.getLogger(__name__)
+
+# Short reason shown in the banner of a template saved instead of an AI draft.
+TEMPLATE_FALLBACK_LABELS = {
+    LLM_FAILURE_QUOTA: "daily AI quota reached",
+    LLM_FAILURE_NOT_CONFIGURED: "AI service not configured",
+    LLM_FAILURE_ERROR: "AI service error",
+}
+
+
+def template_banner(reason: str) -> str:
+    """Markdown banner that marks content as a template, not an AI draft."""
+    label = TEMPLATE_FALLBACK_LABELS.get(reason, TEMPLATE_FALLBACK_LABELS[LLM_FAILURE_ERROR])
+    return (
+        f"{TEMPLATE_BANNER_MARKER} ({label}). "
+        "Fill in the bracketed sections, or regenerate later."
+    )
+
+
+def llm_failure_reason(exc: BaseException) -> str:
+    """Why document drafting failed: quota, not_configured or error."""
+    return classify_llm_error(exc)
 
 
 def generate_compliance_narrative(
@@ -26,6 +58,11 @@ def generate_compliance_narrative(
         rag_context = "\n\n".join([doc.page_content for doc in docs])
     except FileNotFoundError:
         # Fallback if the vector store hasn't been initialized yet
+        rag_context = "No specific regulation context available in the vector store."
+    except Exception as exc:
+        # Retrieval is optional context; an unreachable embeddings service
+        # shouldn't stop the LLM from drafting the document.
+        logger.warning("Regulation context unavailable for document drafting: %s", exc)
         rag_context = "No specific regulation context available in the vector store."
 
     # 3. Build the prompt
@@ -62,8 +99,19 @@ def generate_compliance_narrative(
     Ensure the document is structured logically with headings, bullet points where appropriate, and a concluding statement.
     """
 
-    # 4. Call the LLM
-    client = LLMClient()
-    final_document = client.call(prompt=prompt, system_prompt=system_prompt, max_tokens=2500)
+    # 4. Call the LLM. Every failure is raised as LLMUnavailableError whose
+    # reason says why (quota, not_configured or error).
+    try:
+        client = LLMClient()
+        final_document = client.call(prompt=prompt, system_prompt=system_prompt, max_tokens=2500)
+    except LLMUnavailableError:
+        raise
+    except Exception as exc:
+        raise LLMUnavailableError(
+            f"LLM call failed: {exc}", reason=classify_llm_error(exc)
+        ) from exc
+
+    if isinstance(final_document, str) and not final_document.strip():
+        raise LLMUnavailableError("LLM returned an empty document", reason=LLM_FAILURE_ERROR)
 
     return final_document

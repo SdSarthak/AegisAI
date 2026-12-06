@@ -13,6 +13,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { notificationsApi } from '../services/api'
+import { apiErrorMessage } from '../utils/apiError'
+import { notify } from '../utils/toast'
 import { formatRelativeTime, parseServerDate } from '../utils/date'
 import { TONE_TEXT, type Tone } from '../utils/risk'
 import { Empty, ErrorState, PageHeader, SkeletonRows } from '../components/ui'
@@ -71,7 +73,17 @@ export default function Notifications() {
     onSuccess: invalidateNotifications,
   })
 
+  const clearReadMutation = useMutation({
+    mutationFn: notificationsApi.deleteRead,
+    onSuccess: () => {
+      notify.success('Read notifications cleared')
+      invalidateNotifications()
+    },
+    onError: (err) => notify.error(apiErrorMessage(err, "Couldn't clear read notifications. Try again.")),
+  })
+
   const unreadCount = notifications.filter((n) => !n.is_read).length
+  const readCount = notifications.length - unreadCount
 
   return (
     <div className="max-w-3xl">
@@ -79,15 +91,27 @@ export default function Notifications() {
         title="Notifications"
         subtitle="Your recent compliance and system events"
         actions={
-          <button
-            type="button"
-            onClick={() => markAllReadMutation.mutate()}
-            disabled={unreadCount === 0 || markAllReadMutation.isPending}
-            className="btn-secondary"
-          >
-            <CheckCheck className="h-4 w-4" aria-hidden="true" />
-            {markAllReadMutation.isPending ? 'Marking…' : 'Mark all read'}
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => clearReadMutation.mutate()}
+              disabled={readCount === 0 || clearReadMutation.isPending}
+              title="Delete every notification you've already read"
+              className="btn-secondary"
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              {clearReadMutation.isPending ? 'Clearing…' : 'Clear read'}
+            </button>
+            <button
+              type="button"
+              onClick={() => markAllReadMutation.mutate()}
+              disabled={unreadCount === 0 || markAllReadMutation.isPending}
+              className="btn-secondary"
+            >
+              <CheckCheck className="h-4 w-4" aria-hidden="true" />
+              {markAllReadMutation.isPending ? 'Marking…' : 'Mark all read'}
+            </button>
+          </>
         }
       />
 
@@ -114,7 +138,7 @@ export default function Notifications() {
             return (
               <li key={n.id} className="rule-row items-start py-3.5">
                 <Icon
-                  className={clsx('mt-[3px] h-[18px] w-[18px] flex-none', TONE_TEXT[type.tone])}
+                  className={clsx('mt-[0.1875rem] h-[1.125rem] w-[1.125rem] flex-none', TONE_TEXT[type.tone])}
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />

@@ -56,10 +56,15 @@
 
   html {
     -webkit-text-size-adjust: 100%;
+    /* The whole layout is sized in rem, so this scales it with the window:
+       the browser's default size (16px) up to a 1440px-wide window, then
+       growing to 1.25x at 2560px. Large screens get a larger page instead
+       of a small one in a sea of margin. Keep new sizes in rem, not px. */
+    font-size: clamp(100%, 0.357vw + 0.679rem, 125%);
   }
 
   body {
-    @apply bg-canvas font-sans text-[15px] leading-relaxed text-ink antialiased;
+    @apply bg-canvas font-sans text-[0.9375rem] leading-relaxed text-ink antialiased;
   }
 
   :focus-visible {
@@ -95,7 +100,7 @@
     @apply btn border-danger bg-danger text-brand-fg hover:opacity-90;
   }
   .btn-sm {
-    @apply h-8 px-2.5 text-[13px];
+    @apply h-8 px-2.5 text-[0.8125rem];
   }
   .btn-icon {
     @apply btn h-9 w-9 border-transparent bg-transparent p-0 text-muted hover:bg-surface-2 hover:text-ink;
@@ -116,10 +121,10 @@
     @apply border-danger focus:border-danger focus:ring-danger/25;
   }
   .field-error {
-    @apply mt-1.5 text-[13px] text-danger;
+    @apply mt-1.5 text-[0.8125rem] text-danger;
   }
   .hint {
-    @apply mt-1.5 text-[13px] text-muted;
+    @apply mt-1.5 text-[0.8125rem] text-muted;
   }
 
   /* Surfaces: a sheet is the one raised container. Most sections should be
@@ -134,7 +139,7 @@
     @apply text-base font-semibold text-ink;
   }
   .meta {
-    @apply text-[13px] text-muted;
+    @apply text-[0.8125rem] text-muted;
   }
 
   /* Small status label. Pair with a tone: tone-danger, tone-warn, tone-ok, tone-brand, tone-neutral. */
@@ -162,12 +167,12 @@
 
   /* Filter chip / toggle */
   .chip {
-    @apply inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-canvas;
+    @apply inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[0.8125rem] font-medium text-ink hover:bg-surface-2 aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-canvas;
   }
 
   /* Radio or checkbox card used by the guided assessment */
   .choice {
-    @apply flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-[15px] transition-colors hover:border-line-strong has-[:checked]:border-brand has-[:checked]:bg-wash;
+    @apply flex cursor-pointer items-center gap-3 rounded-lg border border-line bg-surface px-3.5 py-3 text-[0.9375rem] transition-colors hover:border-line-strong has-[:checked]:border-brand has-[:checked]:bg-wash;
   }
 
   .skeleton {
@@ -176,7 +181,7 @@
 
   /* Result stamp on an assessment outcome */
   .stamp {
-    @apply pointer-events-none select-none rounded border-[3px] border-double border-current px-2.5 py-1.5 font-display text-[13px] font-extrabold uppercase leading-none tracking-[0.06em];
+    @apply pointer-events-none select-none rounded border-[3px] border-double border-current px-2.5 py-1.5 font-display text-[0.8125rem] font-extrabold uppercase leading-none tracking-[0.06em];
     font-stretch: 125%;
     transform: rotate(-8deg);
     animation: stamp-thud 0.22s ease-out;

@@ -76,6 +76,12 @@ class _StubExplainer:
         return self._response
 
 
+@pytest.fixture(autouse=True)
+def model_installed(monkeypatch):
+    """The endpoint checks for the trained model first; the stubs stand in for it."""
+    monkeypatch.setattr("app.api.v1.guard.explain_model_installed", lambda: True)
+
+
 @pytest.fixture
 def stub_explainer(monkeypatch):
     """Swap in a stub explainer + reset the module singleton after."""

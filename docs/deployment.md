@@ -43,19 +43,36 @@ Never change `SECRET_KEY` after the first deploy. Doing so logs everyone out, an
 
 `frontend/vercel.json` forwards `/api/*` and `/health` to the Render service. The browser only ever talks to the Vercel site, so there is no API URL to configure and no CORS to set up. While the backend wakes from sleep, Vercel waits up to 120 seconds for it.
 
-In the Vercel project settings:
+The hosted site is https://aegis-ai-two-indol.vercel.app. To set up a Vercel project:
 
-1. **Git:** connect the `SdSarthak/AegisAI` repository, and set **Production Branch** to `prod` so the frontend and backend release together.
-2. **General → Root Directory:** `frontend`.
-3. **Environment Variables:** leave `VITE_API_BASE_URL` unset, and delete it if you added it earlier. When it is set, the browser calls that URL directly instead of going through the forwarding.
-4. **Redeploy** the latest production deployment.
+1. **Add New → Project**, and import `SdSarthak/AegisAI`. Vercel lists the apps it finds in the repository. Click **Import single project** next to `frontend`, not **Services**: the backend runs on Render.
+2. Check that **Root Directory** is `frontend` and the preset is **Vite**. Add no environment variables, then click **Deploy**.
+3. **Settings → Environments → Production → Branch Tracking:** enter `prod` and save, so the frontend and backend release together. Vercel only accepts a branch it has deployed. If it says "No deployments found", push to `prod` first, or use **Deployments → Create Deployment** with `prod`.
+4. Put the site's production domain into `FRONTEND_URL` and `CORS_ORIGINS` in `render.yaml`.
 
-`FRONTEND_URL` in `render.yaml` is where the backend sends people back to after Google or GitHub sign-in. `CORS_ORIGINS` only matters if you set `VITE_API_BASE_URL`.
+Leave `VITE_API_BASE_URL` unset. When it is set, the browser calls that URL directly instead of going through the forwarding.
+
+`FRONTEND_URL` is where the backend sends people back to after Google or GitHub sign-in. `CORS_ORIGINS` only matters if `VITE_API_BASE_URL` is set.
+
+## Password resets
+
+Users can reset their own password by email once `RESEND_API_KEY` and `EMAIL_FROM` are set on the backend (a [Resend](https://resend.com) API key and a sender address on a domain verified there). Reset links go to `{FRONTEND_URL}/reset-password` and work for 30 minutes.
+
+Until then, the "Forgot password?" page tells people to ask the administrator. To reset a password yourself, run this from `backend/` with the backend's environment variables set (`DATABASE_URL` pointing at the Neon database, at least):
+
+```bash
+python -m scripts.reset_password user@example.com             # asks for the new password
+python -m scripts.reset_password user@example.com --generate  # prints a random strong one
+```
+
+Either way, every session that user had open is signed out.
 
 ## Limits of the free setup
 
 - **Sleep.** The backend sleeps after 15 minutes without traffic, and the next request takes about a minute to wake it.
-- **Disk.** The disk is temporary. Uploaded RAG documents and their indexes disappear on restart or redeploy. Accounts and everything else live in Neon and persist.
+- **Disk.** The disk is temporary and is wiped on every restart, redeploy or sleep. Uploaded RAG documents and each user's search index are also stored in Neon (`rag_document_files`, `rag_user_indexes`) and written back to disk the first time they are needed after a restart. Accounts and everything else live in Neon too.
+- **Migrations.** `deploy/render/start.sh` runs `python -m scripts.migrate` before starting the API, and the deploy fails if a migration fails. A database that was created without migration history (by the app's `create_all()`) is first stamped at revision `94e531067ebb`, then upgraded.
+- **Built-in regulation index.** The image runs `python -m scripts.build_shared_index` at build time. It embeds the EU AI Act text in `backend/data/regulations/` into a read-only index under `backend/data/shared_index/`, which every user's questions search alongside their own uploads, so "Ask the regulation" answers before anyone uploads a document. Run the same command from `backend/` to get it locally; without it, only uploaded documents are searched.
 - **512 MB of memory.** Guard uses its rule-based detection; a fine-tuned PyTorch Guard model would not fit. Embeddings use a small ONNX model for the same reason.
 - **Quotas.** Render's free plan includes 750 instance hours a month for the whole workspace. Groq limits requests per minute and per day, and Neon limits storage and compute hours. Check each provider's current limits.
 

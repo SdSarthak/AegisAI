@@ -51,6 +51,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.rag_feedback import RAGFeedback
+from app.models.rag_query import RagQuery
+from app.modules.rag.citations import source_label
 
 logger = logging.getLogger("aegisai.rag.stream")
 
@@ -119,7 +121,8 @@ def _build_context_and_citations(
         content = (doc.page_content or "").strip()
         if not content:
             continue
-        source = str(doc.metadata.get("source", "")) if doc.metadata else ""
+        # The original file name (or regulation section), never the server path.
+        source = source_label(doc.metadata)
 
         # Stop adding to context once we hit the budget (but keep collecting
         # citations — the user still benefits from seeing what *would* have
@@ -165,17 +168,21 @@ async def stream_rag_answer(
     llm: _LLM,
     db: Session,
     model_name: str | None = None,
+    user_id: int | None = None,
 ) -> AsyncIterator[str]:
     """
     Yield SSE frames for ``question``: meta → token+ → done (or error).
 
     Persists a ``RAGFeedback`` row before streaming so the frontend gets a
     stable ``answer_id`` in the very first frame. Updates that row with the
-    final answer text once streaming ends.
+    final answer text once streaming ends and, when ``user_id`` is given,
+    records the question in that user's history (``RagQuery``), as the
+    non-streaming endpoint does.
     """
     started = time.perf_counter()
     answer_buf: list[str] = []
     feedback: RAGFeedback | None = None
+    source_count = 0
     sync_token_iter: Iterator[str] | None = None
     finish_reason = "stop"
 
@@ -192,6 +199,7 @@ async def stream_rag_answer(
             return
 
         context, citations = _build_context_and_citations(docs)
+        source_count = len(citations)
 
         # --- 2. Persist placeholder so we have an answer_id ----------------
         feedback = RAGFeedback(
@@ -262,8 +270,20 @@ async def stream_rag_answer(
         if feedback is not None and answer_buf:
             try:
                 full_answer = "".join(answer_buf)
-                feedback.answer_hash = hashlib.sha256(full_answer.encode("utf-8")).hexdigest()
+                answer_hash = hashlib.sha256(full_answer.encode("utf-8")).hexdigest()
+                feedback.answer_hash = answer_hash
                 db.add(feedback)
+                if user_id is not None:
+                    db.add(
+                        RagQuery(
+                            user_id=user_id,
+                            question_hash=feedback.question_hash,
+                            question_length=len(question),
+                            answer_hash=answer_hash,
+                            answer_length=len(full_answer),
+                            source_count=source_count,
+                        )
+                    )
                 db.commit()
             except Exception:
                 logger.exception("rag.stream.feedback_persist_failed")

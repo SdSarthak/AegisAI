@@ -8,19 +8,12 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.user import User
 from app.models.guard_scan_log import GuardScanLog
-from app.api.v1.guard import user_guard_configs
+from app.modules.guard.sanitizer import SanitizationLevel
 
 @pytest.fixture(autouse=True)
 def mock_session_local(db_session):
     with patch("app.api.v1.guard.SessionLocal", return_value=db_session):
         yield
-
-
-@pytest.fixture(autouse=True)
-def clear_in_memory_config():
-    user_guard_configs.clear()
-    yield
-    user_guard_configs.clear()
 
 
 @pytest.fixture
@@ -95,6 +88,103 @@ def test_update_guard_config_validation(authenticated_client: TestClient, invali
     response = authenticated_client.patch("/api/v1/guard/config", json=invalid_payload)
     assert response.status_code == 400
     assert response.json()["detail"] == expected_detail
+
+
+def _allow_result():
+    return {
+        "decision": "allow",
+        "metadata": {
+            "decision_reasoning": {"confidence": 0.9, "reasoning": "ok"},
+            "regex_analysis": {"matched_patterns": []},
+        },
+    }
+
+
+def test_update_guard_config_twice_keeps_the_latest(authenticated_client: TestClient):
+    first = {"sanitization_level": "high", "malicious_threshold": 0.9, "suspicious_threshold": 0.6}
+    second = {"sanitization_level": "low", "malicious_threshold": 0.7, "suspicious_threshold": 0.3}
+
+    assert authenticated_client.patch("/api/v1/guard/config", json=first).status_code == 200
+    assert authenticated_client.patch("/api/v1/guard/config", json=second).status_code == 200
+
+    assert authenticated_client.get("/api/v1/guard/config").json() == second
+
+
+def test_guard_config_belongs_to_one_user(authenticated_client: TestClient, db_session: Session):
+    payload = {"sanitization_level": "high", "malicious_threshold": 0.95, "suspicious_threshold": 0.7}
+    assert authenticated_client.patch("/api/v1/guard/config", json=payload).status_code == 200
+
+    other = User(email="guard-api-other@example.com", hashed_password="hashedpassword")
+    db_session.add(other)
+    db_session.commit()
+    db_session.refresh(other)
+    db_session.expunge(other)
+
+    from app.main import app
+    app.dependency_overrides[get_current_user] = lambda: other
+
+    data = authenticated_client.get("/api/v1/guard/config").json()
+    assert data == {"sanitization_level": "medium", "malicious_threshold": 0.8, "suspicious_threshold": 0.5}
+
+
+def test_scan_uses_default_guard_settings(authenticated_client: TestClient):
+    mock_guard = MagicMock()
+    mock_guard.guard.return_value = _allow_result()
+
+    with patch("app.modules.guard.llm_guard.LLMGuard", return_value=mock_guard) as guard_class:
+        response = authenticated_client.post("/api/v1/guard/scan", json={"prompt": "hello"})
+
+    assert response.status_code == 200
+    guard_class.assert_called_once_with(
+        sanitization_level=SanitizationLevel.MEDIUM,
+        suspicious_threshold=0.5,
+        malicious_threshold=0.8,
+    )
+    # The scan returns only the verdict, so the prompt is not sent on to the LLM
+    mock_guard.guard.assert_called_once_with("hello", call_llm=False)
+
+
+def test_scan_uses_saved_guard_settings(authenticated_client: TestClient):
+    payload = {"sanitization_level": "high", "malicious_threshold": 0.9, "suspicious_threshold": 0.6}
+    assert authenticated_client.patch("/api/v1/guard/config", json=payload).status_code == 200
+
+    mock_guard = MagicMock()
+    mock_guard.guard.return_value = _allow_result()
+
+    with patch("app.modules.guard.llm_guard.LLMGuard", return_value=mock_guard) as guard_class:
+        scan = authenticated_client.post("/api/v1/guard/scan", json={"prompt": "hello"})
+        batch = authenticated_client.post("/api/v1/guard/scan/batch", json={"prompts": ["a", "b"]})
+
+    assert scan.status_code == 200
+    assert batch.status_code == 200
+    expected = {
+        "sanitization_level": SanitizationLevel.HIGH,
+        "suspicious_threshold": 0.6,
+        "malicious_threshold": 0.9,
+    }
+    assert [call.kwargs for call in guard_class.call_args_list] == [expected, expected]
+
+
+def test_layer_test_uses_saved_guard_settings(authenticated_client: TestClient):
+    payload = {"sanitization_level": "low", "malicious_threshold": 0.95, "suspicious_threshold": 0.4}
+    assert authenticated_client.patch("/api/v1/guard/config", json=payload).status_code == 200
+
+    mock_guard = MagicMock()
+    mock_guard.guard.return_value = _allow_result()
+
+    with patch("app.modules.guard.llm_guard.LLMGuard", return_value=mock_guard) as guard_class:
+        response = authenticated_client.post(
+            "/api/v1/guard/test", json={"prompt": "hello", "mode": "full"}
+        )
+
+    assert response.status_code == 200
+    assert response.json()["mode"] == "full"
+    guard_class.assert_called_once_with(
+        sanitization_level=SanitizationLevel.LOW,
+        suspicious_threshold=0.4,
+        malicious_threshold=0.95,
+    )
+    mock_guard.guard.assert_called_once_with("hello", call_llm=False)
 
 
 def test_scan_prompt_success(authenticated_client: TestClient):

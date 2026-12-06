@@ -14,13 +14,15 @@ from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 class WebhookCreate(BaseModel):
     url: HttpUrl
-    secret: Optional[str] = None
+    secret: Optional[str] = Field(None, max_length=255)
     events: list[str] = Field(default_factory=list)
 
     @field_validator("url")
     @classmethod
     def validate_webhook_url(cls, v):
         """Validate webhook URL to prevent SSRF attacks."""
+        if len(str(v)) > 1000:
+            raise ValueError("URL must be at most 1000 characters")
         parsed = urlparse(str(v))
 
         # Only allow http/https schemes

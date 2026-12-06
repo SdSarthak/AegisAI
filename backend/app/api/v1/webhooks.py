@@ -242,7 +242,8 @@ def create_webhook(
     db: Session = Depends(get_db),
 ) -> WebhookConfig:
     """Register a new webhook endpoint for the current user."""
-    webhook_data = body.model_dump()
+    # JSON mode turns the validated HttpUrl into the plain string the column stores
+    webhook_data = body.model_dump(mode="json")
     db_webhook = WebhookConfig(**webhook_data, user_id=current_user.id)
 
     db.add(db_webhook)

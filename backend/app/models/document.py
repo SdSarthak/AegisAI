@@ -1,6 +1,7 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, Enum, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
+from typing import Optional
 import enum
 from app.core.database import Base
 
@@ -13,6 +14,16 @@ class DocumentType(str, enum.Enum):
     TRANSPARENCY_NOTICE = "transparency_notice"
     HUMAN_OVERSIGHT_PLAN = "human_oversight_plan"
     INCIDENT_REPORT = "incident_report"
+
+
+# Content starting with this line is a template saved because AI drafting was
+# unavailable. The API derives ``is_template`` from it, so no column is needed.
+TEMPLATE_BANNER_MARKER = "> **Template only — AI drafting was unavailable**"
+
+
+def is_template_content(content: Optional[str]) -> bool:
+    """True when the content carries the template-fallback banner at the top."""
+    return bool(content) and content.lstrip().startswith(TEMPLATE_BANNER_MARKER)
 
 
 class DocumentStatus(str, enum.Enum):

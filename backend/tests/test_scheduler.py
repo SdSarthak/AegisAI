@@ -13,66 +13,45 @@ from app.tasks.scheduler import snapshot_compliance_scores, send_reassessment_re
 class TestSnapshotComplianceScores:
     """Tests for snapshot_compliance_scores()."""
 
+    @patch("app.tasks.scheduler.upsert_daily_snapshot")
+    @patch("app.tasks.scheduler.backfill_scores")
     @patch("app.tasks.scheduler.SessionLocal")
-    @patch("app.tasks.scheduler.ComplianceSnapshot")
-    def test_creates_snapshot_for_system_with_score(self, mock_snapshot_cls, mock_session_local_cls):
-        """When a system has a compliance_score, a ComplianceSnapshot row is created."""
+    def test_snapshots_every_scored_system(self, mock_session_local_cls, mock_backfill, mock_upsert):
+        """Missing scores are filled in first, then each scored system gets today's row."""
         mock_db = MagicMock()
         mock_session_local_cls.return_value = mock_db
-
-        mock_system = MagicMock()
-        mock_system.compliance_score = 85.5
-        mock_system.compliance_status.value = "compliant"
-        mock_system.risk_level.value = "high"
-        mock_system.id = 1
-
-        mock_db.query.return_value.all.return_value = [mock_system]
+        systems = [MagicMock(), MagicMock()]
+        mock_db.query.return_value.filter.return_value.all.return_value = systems
 
         snapshot_compliance_scores()
 
-        mock_db.add.assert_called_once()
+        mock_backfill.assert_called_once_with(mock_db)
+        assert [c.args[1] for c in mock_upsert.call_args_list] == systems
         mock_db.commit.assert_called_once()
+        mock_db.close.assert_called_once()
 
+    @patch("app.tasks.scheduler.upsert_daily_snapshot")
+    @patch("app.tasks.scheduler.backfill_scores")
     @patch("app.tasks.scheduler.SessionLocal")
-    @patch("app.tasks.scheduler.ComplianceSnapshot")
-    def test_skips_system_with_none_score(self, mock_snapshot_cls, mock_session_local_cls):
-        """Systems with None compliance_score are skipped and no snapshot is created."""
+    def test_handles_empty_database(self, mock_session_local_cls, mock_backfill, mock_upsert):
+        """No scored systems → no snapshot rows, but the transaction still commits."""
         mock_db = MagicMock()
         mock_session_local_cls.return_value = mock_db
-
-        mock_system = MagicMock()
-        mock_system.compliance_score = None
-        mock_system.id = 2
-
-        mock_db.query.return_value.all.return_value = [mock_system]
+        mock_db.query.return_value.filter.return_value.all.return_value = []
 
         snapshot_compliance_scores()
 
-        # No add calls when score is None
-        mock_db.add.assert_not_called()
+        mock_upsert.assert_not_called()
         mock_db.commit.assert_called_once()
 
+    @patch("app.tasks.scheduler.backfill_scores")
     @patch("app.tasks.scheduler.SessionLocal")
-    @patch("app.tasks.scheduler.ComplianceSnapshot")
-    def test_handles_empty_database(self, mock_snapshot_cls, mock_session_local_cls):
-        """When no systems exist, the function runs without error."""
+    def test_rollback_on_exception(self, mock_session_local_cls, mock_backfill):
+        """On a database error the transaction is rolled back and the session closed."""
         mock_db = MagicMock()
         mock_session_local_cls.return_value = mock_db
-        mock_db.query.return_value.all.return_value = []
+        mock_backfill.side_effect = RuntimeError("db error")
 
-        # Should not raise
-        snapshot_compliance_scores()
-
-        mock_db.commit.assert_called_once()
-
-    @patch("app.tasks.scheduler.SessionLocal")
-    def test_rollback_on_exception(self, mock_session_local_cls):
-        """If an exception occurs, the transaction is rolled back and the error is logged."""
-        mock_db = MagicMock()
-        mock_session_local_cls.return_value = mock_db
-        mock_db.query.return_value.all.side_effect = RuntimeError("db error")
-
-        # Function catches exceptions internally; no exception propagates
         snapshot_compliance_scores()
 
         mock_db.rollback.assert_called_once()

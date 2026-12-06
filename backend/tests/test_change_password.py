@@ -71,6 +71,23 @@ class TestChangePassword:
         assert resp.json()["message"] == "Password updated successfully"
         assert verify_password("NewSecret1!", user.hashed_password)
 
+    def test_change_password_returns_a_token_for_this_session(self, client):
+        from app.core.security import decode_token
+
+        c, user = client
+        version_before = user.token_version or 0
+        resp = c.post(
+            "/api/v1/auth/change-password",
+            json={"current_password": "OldPass1!", "new_password": "NewSecret1!"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["token_type"] == "bearer"
+        payload = decode_token(body["access_token"])
+        assert payload["sub"] == str(user.id)
+        # Old tokens carry the previous version and are refused; this one isn't
+        assert payload["token_version"] == user.token_version == version_before + 1
+
     def test_wrong_current_password_returns_400(self, client):
         c, user = client
         resp = c.post(

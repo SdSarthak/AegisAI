@@ -17,7 +17,14 @@ class Settings(BaseSettings):
     # JWT
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    # 24 hours, so people aren't signed out in the middle of a working day.
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+
+    # Email (password reset links), sent through Resend's HTTP API.
+    # Without both, reset links aren't sent and the UI says so.
+    RESEND_API_KEY: str = ""
+    EMAIL_FROM: str = ""
 
     # OAuth
     GOOGLE_CLIENT_ID: str = ""
@@ -25,6 +32,10 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
     FRONTEND_URL: str = "http://localhost:5173"
+    # Origin the OAuth provider sends people back to; empty means FRONTEND_URL.
+    # The callback must reach the API on the same origin that started sign-in,
+    # or the session cookie holding the OAuth state won't match.
+    OAUTH_REDIRECT_BASE_URL: str = ""
 
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -45,6 +56,8 @@ class Settings(BaseSettings):
     RATE_LIMIT_FAIL_CLOSED: bool = True
     BADGE_RATE_LIMIT_REQUESTS: int = 5
     BADGE_RATE_LIMIT_WINDOW_SECONDS: int = 60
+    # AI-drafted documents (generate + regenerate) per user per day; all users share one LLM quota.
+    DOCUMENT_GENERATION_DAILY_LIMIT: int = 20
 
     # Shared infrastructure
     REDIS_URL: str = ""
@@ -74,7 +87,9 @@ class Settings(BaseSettings):
     OPENAI_EMBEDDING_MODEL: str = "text-embedding-3-small"
     OPENAI_API_KEY: str = ""
     RAG_MAX_FILES_PER_REQUEST: int = 10
-    RAG_MAX_FILE_SIZE_BYTES: int = 10 * 1024 * 1024
+    # Largest single upload. The hosted site sets 4: Vercel's proxy refuses
+    # request bodies over about 4.5 MB.
+    RAG_MAX_UPLOAD_MB: int = 10
     RAG_TOTAL_BUDGET_BYTES: int = 50 * 1024 * 1024
     RAG_CACHE_TTL_SECONDS: int = 24 * 60 * 60
     RAG_CACHE_SIMILARITY_THRESHOLD: float = 0.92

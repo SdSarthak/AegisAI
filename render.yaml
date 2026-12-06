@@ -30,10 +30,13 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: FRONTEND_URL
-        value: https://aegis-ai-sigma-seven.vercel.app
+        value: https://aegis-ai-two-indol.vercel.app
       - key: CORS_ORIGINS
-        value: '["https://aegis-ai-sigma-seven.vercel.app"]'
+        value: '["https://aegis-ai-two-indol.vercel.app"]'
       - key: LLM_BASE_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
         value: openai/gpt-oss-20b
+      # Vercel's proxy refuses request bodies over about 4.5 MB.
+      - key: RAG_MAX_UPLOAD_MB
+        value: "4"

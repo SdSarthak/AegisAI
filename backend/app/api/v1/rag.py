@@ -26,6 +26,7 @@ from typing import Any, List, Literal, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -39,8 +40,18 @@ from app.models.user import SubscriptionTier, User
 from app.modules.llm.llm_client import LLMClient
 from app.modules.rag.citations import build_source_citation
 from app.modules.rag.document_loader import load_documents_from_paths
+from app.modules.rag.index_store import (
+    delete_document_file,
+    restore_document_files,
+    save_user_index,
+    store_document_file,
+)
 from app.modules.rag.streaming import stream_rag_answer
-from app.modules.rag.vector_store import create_vector_store, load_vector_store
+from app.modules.rag.vector_store import (
+    create_vector_store,
+    forget_vector_store,
+    load_vector_store,
+)
 from app.schemas.rag import RAGQueryRequest, RAGQueryResponse
 
 router = APIRouter()
@@ -208,7 +219,11 @@ async def guard_rag_question(
 
     try:
         guard = get_rag_guard()
-        result = await loop.run_in_executor(None, guard.guard, payload.question)
+        # Only the verdict is used: the answer comes from the RAG chain, so
+        # don't send the question to the LLM a second time here
+        result = await loop.run_in_executor(
+            None, lambda: guard.guard(payload.question, call_llm=False)
+        )
     except Exception as exc:
         return GuardedRAGQuestion(
             question=payload.question,
@@ -283,37 +298,43 @@ def _valid_text_chunks(file_paths: list[str]):
 
 
 def _rebuild_index_from_documents(
-    documents: list[RAGDocument], user_id: int | None = None
+    documents: list[RAGDocument],
+    user_id: int | None = None,
+    db: Session | None = None,
 ) -> int:
+    """Rebuild the index from ``documents``.
+
+    With ``db`` and a user, files the local disk lost are first written back
+    from the database, and the new index files are saved there (no commit).
+    """
     index_path = (
         os.path.join(settings.FAISS_INDEX_BASE_PATH, f"user_{user_id}")
         if user_id is not None
         else settings.FAISS_INDEX_PATH
     )
-    file_paths = [doc.storage_path for doc in documents if os.path.exists(doc.storage_path)]
-    if not file_paths:
-        shutil.rmtree(index_path, ignore_errors=True)
-        cache = get_rag_cache()
-        if cache is not None:
-            cache.invalidate_all()
-        return 0
+    persist = db is not None and user_id is not None
+    if persist:
+        restore_document_files(db, documents)
 
-    chunks = _valid_text_chunks(file_paths)
+    file_paths = [doc.storage_path for doc in documents if os.path.exists(doc.storage_path)]
+    chunks = _valid_text_chunks(file_paths) if file_paths else []
     if not chunks:
         shutil.rmtree(index_path, ignore_errors=True)
-        cache = get_rag_cache()
-        if cache is not None:
-            cache.invalidate_all()
-        return 0
-
-    if user_id is None:
-        create_vector_store(chunks)
+        forget_vector_store(user_id)
+        index_size_bytes = 0
     else:
-        create_vector_store(chunks, user_id=user_id)
+        if user_id is None:
+            create_vector_store(chunks)
+        else:
+            create_vector_store(chunks, user_id=user_id)
+        index_size_bytes = _index_size_bytes(user_id=user_id)
+
+    if persist:
+        save_user_index(db, user_id)
     cache = get_rag_cache()
     if cache is not None:
         cache.invalidate_all()
-    return _index_size_bytes(user_id=user_id)
+    return index_size_bytes
 
 
 class _ScannedRetriever:
@@ -394,13 +415,10 @@ def ingest_documents(
         file_size = upload.file.tell()
         upload.file.seek(0)
 
-        if file_size > settings.RAG_MAX_FILE_SIZE_BYTES:
+        if file_size > settings.RAG_MAX_UPLOAD_MB * 1024 * 1024:
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=(
-                    f"File {upload.filename} exceeds the maximum size of "
-                    f"{settings.RAG_MAX_FILE_SIZE_BYTES // (1024 * 1024)}MB."
-                ),
+                detail=f"Files over {settings.RAG_MAX_UPLOAD_MB} MB can't be uploaded here.",
             )
         total_size += file_size
 
@@ -470,6 +488,9 @@ def ingest_documents(
             document.chunks_count = chunks_by_source.get(document.storage_path, 0)
             db.add(document)
         db.flush()
+        # The local disk is not durable when hosted; keep the bytes in the database.
+        for document in pending_documents:
+            store_document_file(db, document)
 
         try:
             # Rebuild only from this user's documents: indexes are per user.
@@ -480,7 +501,7 @@ def ingest_documents(
                 .all()
             )
             index_size_bytes = _rebuild_index_from_documents(
-                user_documents, user_id=current_user.id
+                user_documents, user_id=current_user.id, db=db
             )
         except Exception:
             db.rollback()
@@ -539,6 +560,7 @@ def delete_rag_document(
         )
 
     storage_path = document.storage_path
+    delete_document_file(db, document.id)
     db.delete(document)
     db.flush()
 
@@ -550,7 +572,7 @@ def delete_rag_document(
     )
     try:
         index_size_bytes = _rebuild_index_from_documents(
-            remaining_documents, user_id=current_user.id
+            remaining_documents, user_id=current_user.id, db=db
         )
     except Exception:
         db.rollback()
@@ -881,8 +903,15 @@ async def query_knowledge_base_stream(
             detail="Your query contains patterns that cannot be processed.",
         )
 
+    from app.modules.rag.retrieval_chain import retriever_for_stores, with_shared_index
+
     try:
-        vector_store = load_vector_store(user_id=current_user.id)
+        try:
+            user_store = load_vector_store(user_id=current_user.id)
+        except FileNotFoundError:
+            user_store = None
+        # The shared regulation index answers users who have uploaded nothing.
+        stores = with_shared_index(user_store)
     except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -924,7 +953,7 @@ async def query_knowledge_base_stream(
 
     # Scan retrieved chunks for injected instructions, as /rag/query does.
     retriever = _ScannedRetriever(
-        vector_store.as_retriever(search_kwargs={"k": 5}),
+        retriever_for_stores(stores, k=5),
         on_dropped=_record_dropped_chunks,
     )
     llm_client = LLMClient()
@@ -935,6 +964,7 @@ async def query_knowledge_base_stream(
         llm=llm_client,
         db=db,
         model_name=settings.LLM_MODEL,
+        user_id=current_user.id,
     )
 
     return StreamingResponse(
@@ -950,26 +980,33 @@ async def query_knowledge_base_stream(
 
 @router.get("/health", tags=["RAG Intelligence"])
 def rag_health() -> dict[str, Any]:
-    """Check if the RAG module is available."""
-    from app.modules.rag.vector_store import check_index_exists
+    """Check if the RAG module can answer questions.
 
-    index_loaded = check_index_exists()
+    Available when an LLM is configured and there is something to search:
+    the shared regulation index or an index of uploaded documents.
+    """
+    from app.modules.rag.shared_index import shared_index_exists
+    from app.modules.rag.vector_store import check_index_exists, find_index_dirs
 
-    if not index_loaded:
-        return {
-            "module": "rag_intelligence",
-            "status": "unavailable",
-            "index_loaded": False,
-            "message": (
-                "FAISS index not found. RAG module requires document ingestion before use."
-            ),
-        }
+    shared_index = shared_index_exists()
+    index_loaded = shared_index or check_index_exists() or bool(find_index_dirs())
+    llm_configured = bool(settings.LLM_API_KEY and settings.LLM_MODEL)
 
-    return {
+    body: dict[str, Any] = {
         "module": "rag_intelligence",
-        "status": "available",
-        "index_loaded": True,
+        "status": "available" if index_loaded and llm_configured else "unavailable",
+        "index_loaded": index_loaded,
+        "shared_index": shared_index,
+        "llm_configured": llm_configured,
     }
+    if not llm_configured:
+        body["message"] = "No LLM is configured. Set LLM_API_KEY and LLM_MODEL."
+    elif not index_loaded:
+        body["message"] = (
+            "No document index found. Upload documents, or build the shared "
+            "regulation index with `python -m scripts.build_shared_index`."
+        )
+    return body
 
 
 @router.post("/feedback")
@@ -999,12 +1036,33 @@ def get_low_quality_chunks(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    """Aggregate feedback by source chunk and return low-quality candidates."""
+    """Aggregate feedback on the current user's answers by source chunk.
+
+    Feedback rows carry no owner, so they are matched to the user through the
+    question and answer digests in their own query history; other users'
+    answers, and their document names, stay out of the report.
+    """
     if current_user.subscription_tier != SubscriptionTier.SCALE:
         raise HTTPException(status_code=403, detail="Admin access required")
 
+    owned_answers = (
+        db.query(RagQuery.question_hash, RagQuery.answer_hash)
+        .filter(RagQuery.user_id == current_user.id)
+        .distinct()
+        .subquery()
+    )
     counts: dict[str, dict[str, int]] = {}
-    rows = db.query(RAGFeedback).all()
+    rows = (
+        db.query(RAGFeedback)
+        .join(
+            owned_answers,
+            and_(
+                RAGFeedback.question_hash == owned_answers.c.question_hash,
+                RAGFeedback.answer_hash == owned_answers.c.answer_hash,
+            ),
+        )
+        .all()
+    )
     for row in rows:
         total = (row.thumbs_up or 0) + (row.thumbs_down or 0)
         for chunk in row.source_chunks or []:

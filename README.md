@@ -40,7 +40,9 @@
 
 ## Live Demo
 
-A hosted demo is not available yet: the frontend at https://aegis-ai-sigma-seven.vercel.app has no backend behind it, so sign-up and login won't work there ([#1177](https://github.com/SdSarthak/AegisAI/issues/1177)). Run it locally with the [Quick Start](#quick-start) instead; it takes a few minutes.
+Try it at **https://aegis-ai-two-indol.vercel.app**: create a free account and assess your first AI system.
+
+It runs on free hosting, so the first request after a quiet spell takes about a minute while the backend wakes up, and uploaded regulation documents don't survive a restart. To run your own copy, follow the [Quick Start](#quick-start).
 
 ---
 
