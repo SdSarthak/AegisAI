@@ -6,16 +6,54 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
-- Free hosted deployment ([docs/deployment.md](docs/deployment.md)). `render.yaml` deploys the `prod` branch to Render's free plan, with Neon Postgres and Groq, and Vercel serves the frontend. `staging` and `prod` are release branches that maintainers update from `main`.
+- Free hosted deployment ([docs/deployment.md](docs/deployment.md)), live at https://aegis-ai-two-indol.vercel.app. `render.yaml` deploys the `prod` branch to Render's free plan, with Neon Postgres and Groq, and Vercel serves the frontend. `staging` and `prod` are release branches that maintainers update from `main`.
 - `EMBEDDING_PROVIDER=huggingface` runs a Hugging Face embedding model (`LOCAL_EMBEDDINGS_MODEL`, default `all-MiniLM-L6-v2`) on the CPU inside the backend, through fastembed (ONNX Runtime, no PyTorch). RAG then works without Ollama or a paid embeddings API.
 - `MLFLOW_ENABLED` (default `true`) turns MLflow logging of RAG queries on or off. Importing MLflow costs about 70 MB, so the hosted image turns it off.
 - `frontend/vercel.json` rewrites client-side routes to `index.html`, so refreshing a page such as `/dashboard` on Vercel no longer returns 404. It also forwards `/api/*` and `/health` to the Render backend, so the hosted site and its API share one origin and need neither `VITE_API_BASE_URL` nor CORS settings.
 - A new design for every page, in light and dark themes, and a product website at `/` for signed-out visitors: a quick risk check, how it works, how data is handled, FAQ and pricing. Shared components live in `frontend/src/components/ui`, and `npm run check:design` finds leftover old style classes.
+- "Ask the regulation" answers before anyone uploads a document. The EU AI Act (Regulation (EU) 2024/1689, text from EUR-Lex) ships in `backend/data/regulations/`. `python -m scripts.build_shared_index` embeds it, article by article, into a read-only index, which the hosted image builds at build time. Every question searches it alongside the user's own uploads, and citations name the article, for example "EU AI Act (Regulation (EU) 2024/1689), Article 5".
+- Uploaded regulation files and each user's search index are stored in the database (new tables `rag_document_files` and `rag_user_indexes`). They are written back to disk when needed, so uploads survive the hosted server's restarts and sleeps.
+- Deploys run database migrations: `python -m scripts.migrate` runs before the API starts. A database created by `create_all()` without migration history is stamped at `94e531067ebb` first; an empty one is created and stamped at the latest revision.
+- AI system checklists: `PUT /api/v1/ai-systems/{id}/checklist` saves which of the risk tier's obligations are done (new column `ai_systems.checklist_progress`), and the assessment result ticks are saved as you click.
+- Documents:
+  - a version is saved on every edit, so Compare versions has something to compare;
+  - `PATCH /api/v1/documents/{id}/status` moves a document through draft, reviewed, approved and archived;
+  - `POST /api/v1/documents/{id}/regenerate` drafts it again;
+  - AI drafting is limited per user per day (`DOCUMENT_GENERATION_DAILY_LIMIT`, default 20), so one person can't use up the shared LLM quota.
+- Password reset. The "Forgot password?" link emails a 30-minute, single-use link through Resend once `RESEND_API_KEY` and `EMAIL_FROM` are set. Until then, administrators can run `python -m scripts.reset_password user@example.com` ([docs/deployment.md](docs/deployment.md#password-resets)).
+- `GET /api/v1/auth/oauth/providers` and `GET /api/v1/guard/explain/available`. The sign-in pages show only the Google and GitHub buttons that are configured, and the Guard console disables Explain when the trained classifier isn't installed.
+- Screens for the API features that had none. 85 of the 91 backend routes are now used by the app, counting the two OAuth callbacks. Not used: the health and metrics checks (`/`, `/ready`, `/metrics`, `/guard/health`), `GET /auth/csrf-token` and `POST /rag/query`, the non-streaming twin of the chat endpoint, kept for API clients.
+  - **Regulation library** (`/library`): upload PDFs for "Ask the regulation" (`POST /rag/ingest`), list and remove them (`GET`/`DELETE /rag/documents`) and see past questions (`GET /rag/history`). On the Scale plan it also shows the sources behind poorly rated answers (`GET /rag/low-quality-chunks`) and clears cached answers (`DELETE /rag/cache`, `DELETE /rag/cache/{hash}`). "Ask the regulation" sends you to the library while it is empty, and each answer can be rated (`POST /rag/feedback`).
+  - **AI system page** (`/ai-systems/:id`): status, what the AI Act asks of the system (`GET /ai-systems/{id}/gaps`), its documents, its compliance badge with a Markdown snippet, change history (`GET /ai-systems/{id}/history`), duplicate (`POST /ai-systems/{id}/clone`) and check again with the saved answers (`POST /classification/bulk`). The AI systems list imports a CSV (`POST /ai-systems/import`) and offers a template.
+  - **Documents:** blank documents, a generate list from `GET /documents/templates`, PDF download (`GET /documents/{id}/pdf`), read-only share links (`POST /documents/{id}/share`) that open at `/shared/:token` without signing in, and a link for each open document (`/documents/:id`). In the editor, a document moves through review (mark reviewed, approve, back to draft, archive and restore: `PATCH /documents/{id}/status`), can be renamed (`PATCH /documents/{id}`) and redrafted with AI with an optional reason, keeping the old text as a version (`POST /documents/{id}/regenerate`). Archived documents open read-only. When AI drafting was unavailable, generating says why, and the document shows a Template badge and a note.
+  - **Settings** (`/settings`): profile (`PATCH /users/me`), account figures (`GET /users/me/stats`), password change (`POST /auth/change-password`) and webhooks (`GET`/`POST`/`DELETE /webhooks`).
+  - **Prompt guard:** settings (`GET`/`PATCH /guard/config`) with the classifier model (`GET /guard/info`), checking up to 50 prompts at once (`POST /guard/scan/batch`), testing the pattern rules or the classifier alone (`POST /guard/test`) and downloading the scan log as CSV or JSON (`GET /guard/logs/export`).
+  - **Assess a system:** a quick read from a description (`POST /classification/explain`), past assessments (`GET /classification/history`) and the risk factor behind each question (`GET /classification/risk-factors`).
+  - **Analytics:** the prompt guard log, filtered by decision and period (`GET /analytics/audit-logs`).
+  - **Notifications:** "Clear read" (`DELETE /notifications/read`). The bell's count comes from `GET /notifications/unread-count`, so it is right past 50 unread.
+  - **Overview:** hide and reorder its sections, saved for each user (`GET`/`PUT /users/me/dashboard-layout`).
+- `frontend/vercel.json` and the Vite dev server forward `/badge/*` to the backend, so compliance badges load on the hosted site.
 
 ### Changed
 - Signed-in pages load on demand, so the website and sign-in pages download 110 KB of script instead of 487 KB (gzipped).
+- The layout scales with the window. Nothing changes up to 1440px wide; beyond that, text and spacing grow to 1.25x at 2560px and the content area is wider (`max-w-page` is now 80rem), so large screens no longer get a small page with wide margins. Frontend sizes are in rem so they scale together.
 - The risk assessment starts with the Article 5 prohibited practices and preselects nothing. A prohibited result lists next steps instead of a single checkbox.
 - The Guard intent classifier imports PyTorch, transformers and scikit-learn only when it loads or trains a fine-tuned model. The rule-based fallback, used when no model is installed, no longer loads them, which saves a few hundred MB of memory.
+- Sign-ins last 24 hours instead of 30 minutes (`ACCESS_TOKEN_EXPIRE_MINUTES` now defaults to 1440). When a session does expire, the app says so on the sign-in page and returns you to the page you were on.
+- Risk classification uses the use-case answer:
+  - Annex III areas such as hiring, credit scoring, education, law enforcement and border control are high risk;
+  - Article 5 practices are prohibited;
+  - chatbots and generated content are at least limited risk.
+- The compliance score is the share of the risk tier's required checklist items that are done (minimal risk scores 100). The status moves on its own from not started to in progress, and to under review once every item is done. It never overrides a compliant or non-compliant status that a person set, except that a prohibited classification sets non-compliant. Assessments, and systems that become ready for sign-off, send notifications.
+- A compliance snapshot is written whenever a system's score or status changes, one row per system per day. On startup the server also runs any daily jobs it slept through, because the free host is usually asleep at 02:00 UTC.
+- If AI drafting fails, the saved document is a draft that starts with "Template only — AI drafting was unavailable" and the reason, such as the daily AI quota. The response includes `is_template` and a `notice`, and the owner gets a notification. Per-minute rate limits are still retried; daily quota and rejected-key errors fail at once.
+- `RAG_MAX_FILE_SIZE_BYTES` is replaced by `RAG_MAX_UPLOAD_MB` (default 10). The hosted backend uses 4, because Vercel's proxy refuses larger requests.
+- Guard settings are saved for each user in a new `guard_settings` table (migration `9fc6a9143d44`) and applied to `/guard/scan`, `/guard/scan/batch` and `/guard/test`. They used to live in memory, were lost on restart and were ignored by scans.
+- `/guard/scan` and `/guard/scan/batch` no longer pass an allowed or sanitized prompt on to the LLM. They return only the verdict, so the answer was discarded, and a batch of 50 prompts made 50 LLM calls. `LLMGuard.guard()` takes `call_llm=False` for this.
+- `GET /classification/history` items include `system_id`.
+- `POST /auth/change-password` also returns a new access token. The new password signs out every older token, this session's too, so Settings stores the new one and the page stays signed in.
+- `GET /documents/share/{token}` returns only the title, type, text, version and update time. Anyone with a share link used to get the server's file path and the system's id too.
+- `POST /guard/test` in `full` mode no longer passes the prompt on to the LLM.
 
 ### Removed
 - Unused files: `backend/test_dummy.py`, three badge SVGs left from a local run, the first browser extension (`backend/extension/`, replaced by `backend/aegis-extension/`), `backend/download_model.py`, `infra/Dockerfile.rag`, `mcp/VERIFICATION.md`, `mcp/test_implementation.py`, the unrouted `Onboarding` page and the unused NIST RMF profile template.
@@ -28,6 +66,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - `/api/v1/analytics/compliance-timeline` now validates the `days` query parameter (1-365) to prevent invalid ranges.
+- Signing in failed when the email was capitalised differently from sign-up, for example `John@…` typed on a phone, and an email entered with capitals in the domain could never sign in as typed. Emails are now saved in lowercase and matched without regard to case, so accounts saved earlier keep working, and the same address can no longer be registered twice in different cases.
+- The first request after the hosted database had been idle for a few minutes could fail, because Neon closes idle connections. PostgreSQL connections are now checked before use and replaced after 5 minutes.
 - Every RAG query failed with "LangChain RetrievalQA is unavailable in this environment". `langchain.chains` exports `RetrievalQA` lazily, so the fallback shim was installed before the real class loaded and shadowed it.
 - The Groq examples used `llama-3.3-70b-versatile`, which Groq has retired. They now use `openai/gpt-oss-20b`.
 - RAG upload and queries crashed with the default `EMBEDDING_PROVIDER=ollama` because `langchain-ollama` was missing from `backend/requirements.txt`. Adding it raises `httpx` to 0.27.2, which the `ollama` client requires.
@@ -35,6 +75,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The analytics risk tier chart was always empty because it called the API without the sign-in token.
 - Times the API sends in UTC without an offset were read as local time, so a notification from 12 minutes ago could say "5 hours ago".
 - The sign-in page showed the password field twice.
+- On the hosted site, the AI systems and documents lists failed with "response was empty or invalid", and adding an AI system failed too. Vercel's `/api/:path*` rewrite does not match paths that end in a slash such as `/api/v1/ai-systems/`, so they were served `index.html` instead of reaching the API. The rewrite now uses `/api/:path(.*)`.
+- AI systems: the Score column was always empty and the "Compliant" and "Under review" filters never matched, because the compliance score was never calculated and the status never changed. Analytics trends were empty for the same reason.
+- Reassessing a system started from a blank questionnaire; it now starts from the saved answers. Answers in progress are kept in the browser, so an expired session doesn't lose them.
+- "Ask the regulation" failed with "AI analysis service temporarily unavailable" after the hosted server slept, because its uploads and index lived only on the temporary disk. `/api/v1/rag/health` always said unavailable, and citations showed the stored file name with its random prefix instead of the uploaded name.
+- Opening the site while the hosted backend was waking up could sign people out. Only a 401 signs anyone out now, and the app says "Waking the server up — this can take up to a minute" while it waits. Error details sent as objects or lists no longer show as "[object Object]".
+- The Google and GitHub sign-in buttons led to an error page when the provider wasn't configured. The callback URL is built from `OAUTH_REDIRECT_BASE_URL` (default `FRONTEND_URL`), so the login cookie set through the Vercel proxy matches at the callback. Tokens from OAuth sign-in also carry `token_version` now, so people who had changed their password are no longer rejected right after signing in.
+- Guard Explain loaded hundreds of MB of machine learning libraries before discovering that no trained classifier was installed, which could crash the 512 MB hosted server. It now checks first and returns 503 with a clear message.
+- Very long AI system names, and other text longer than its database column, caused a server error on PostgreSQL. Request bodies now have length limits that match the columns, CSV import rejects rows with long fields, and cloning shortens the name so " (copy)" still fits.
+- Status changes from assessments were missing from an AI system's change history.
+- An encoded `%` in `DATABASE_URL` broke Alembic, whose config parser treats `%` as interpolation.
+- Questions asked in "Ask the regulation" were missing from the question history (`GET /rag/history`): only the non-streaming `/rag/query` recorded them.
+- `GET /rag/low-quality-chunks` counted every user's feedback, so a Scale user saw the file names in other users' libraries. It now counts only feedback on the user's own answers.
+- An error from "Ask the regulation" whose `detail` was an object showed as "[object Object]".
+- "Ask the regulation" sent every question to the LLM twice: the prompt guard asked for an answer, threw it away and then the library answer was made. Each question now makes one LLM call.
+- Adding a webhook failed with a 500 error: the URL reached the database as a Pydantic `Url` object instead of text.
+- Closing the document editor within 2 seconds of typing lost that typing, and the PDF and share buttons could use the text from before it. The editor now saves pending typing first.
+- After signing out, cached data and the recently viewed systems stayed in the browser for whoever signed in next.
+- A failed CSV export of the AI systems showed no message.
 
 ## [0.2.0] — 2026-12-01
 
