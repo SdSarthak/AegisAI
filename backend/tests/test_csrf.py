@@ -55,6 +55,26 @@ class TestCSRFTokenEndpoint:
         assert resp.status_code != 403, resp.text
 
 
+class TestPasswordResetIsCSRFExempt:
+    """The signed-out reset pages post without a bearer token or CSRF header.
+
+    Uses unwrapped_client, which keeps the real CSRF middleware.
+    """
+
+    def test_forgot_password_does_not_require_csrf(self, unwrapped_client):
+        resp = unwrapped_client.post(
+            "/api/v1/auth/forgot-password", json={"email": "nobody@example.com"}
+        )
+        assert resp.status_code == 202, resp.text
+
+    def test_reset_password_does_not_require_csrf(self, unwrapped_client):
+        resp = unwrapped_client.post(
+            "/api/v1/auth/reset-password",
+            json={"token": "not-a-real-token", "new_password": "NewPass123!"},
+        )
+        assert resp.status_code == 400, resp.text
+
+
 class TestCSRFMiddleware:
     """
     Test CSRF protection on POST /api/v1/ai-systems (no password verification).

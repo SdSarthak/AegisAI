@@ -49,6 +49,9 @@ _EXEMPT_PREFIXES: tuple[str, ...] = (
     "/api/v1/auth/login",
     "/api/v1/auth/register",
     "/api/v1/auth/csrf-token",
+    # Posted by signed-out pages, like login; reset needs the emailed token.
+    "/api/v1/auth/forgot-password",
+    "/api/v1/auth/reset-password",
 )
 
 
