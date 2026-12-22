@@ -303,7 +303,7 @@ def _clamp_score(score: float) -> float:
 
 
 def _confidence_tier(score: float, threshold: float) -> str:
-    if score >= 0.80:
+    if score >= max(0.80, threshold):
         return "high"
     if score >= threshold:
         return "medium"

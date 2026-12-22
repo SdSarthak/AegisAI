@@ -173,6 +173,20 @@ class TestHybridGroundednessChecker:
         assert result.low_confidence is True
         assert result.confidence_tier == "low"
 
+    @pytest.mark.parametrize(
+        "threshold, score, expected_tier",
+        [(0.90, 0.85, "low"), (0.90, 0.90, "high"), (0.65, 0.75, "medium")],
+    )
+    def test_confidence_tier_respects_threshold(self, threshold, score, expected_tier):
+        config = GroundednessConfig(low_confidence_threshold=threshold)
+        checker = HybridGroundednessChecker(_embedding_fn([]), config=config)
+        checker.verifiers = [("semantic", ScoreVerifier(score), 1.0)]
+
+        result = checker.check("answer", ["chunk"], "query")
+
+        assert result.confidence_tier == expected_tier
+        assert result.low_confidence == (expected_tier == "low")
+
     def test_mixed_scores_weighted_average(self):
         checker = HybridGroundednessChecker(_embedding_fn([]))
         checker.verifiers = [
