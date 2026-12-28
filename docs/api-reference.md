@@ -544,6 +544,44 @@ Surface document chunks with high thumbs-down ratios. Admin / scale subscription
 ```
 
 ---
+### DELETE /rag/cache
+
+Invalidate all exact and semantic RAG cache entries. Admin role or SCALE subscription required.
+
+**Response `200`:**
+```json
+{
+  "status": "ok",
+  "entries_deleted": 12
+}
+```
+
+**Errors:** `401` unauthenticated. `403` admin access required.
+
+---
+
+### DELETE /rag/cache/{question_hash}
+
+Invalidate cached entries for a specific question using its SHA-256 hash. Admin role or SCALE subscription required.
+
+**Path parameters:**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `question_hash` | string | 64-character SHA-256 hash of the question |
+
+**Response `200`:**
+```json
+{
+  "status": "ok",
+  "question_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "entries_deleted": 1
+}
+```
+
+**Errors:** `400` invalid SHA-256 hash. `401` unauthenticated. `403` admin access required.
+
+---
 
 ### GET /rag/health
 
