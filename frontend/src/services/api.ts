@@ -31,14 +31,23 @@ const api = axios.create({
 // Add auth token and request ID to every request
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = useAuthStore.getState().token
+
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
-  // Generate a UUID for end-to-end request tracing.  Honours any
+
+  // Remove the default JSON Content-Type for FormData requests.
+  // The browser must set multipart/form-data with the correct boundary.
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+    config.headers.delete('Content-Type')
+  }
+
+  // Generate a UUID for end-to-end request tracing. Honours any
   // server-supplied X-Request-ID from previous responses so correlated
   // requests retain the same ID.
   const existingId = config.headers['X-Request-ID']
   config.headers['X-Request-ID'] = existingId || crypto.randomUUID()
+
   return config
 })
 
@@ -389,7 +398,8 @@ export const aiSystemsApi = {
   importCsv: async (file: File): Promise<BulkImportResult> => {
     const form = new FormData()
     form.append('file', file)
-    // axios drops the JSON default for FormData, so the browser sets the multipart boundary
+    // The request interceptor removes the JSON default for FormData,
+    // allowing the browser to set the multipart boundary.
     const { data } = await api.post<BulkImportResult>('/ai-systems/import', form)
     return data
   },
